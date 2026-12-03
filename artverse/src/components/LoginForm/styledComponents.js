@@ -89,6 +89,30 @@ export const Input = styled.input`
   }
 `;
 
+// The password field with the eye button inside it, on the right
+export const PasswordWrapper = styled.div`
+  position: relative;
+  width: 100%;
+`;
+
+export const EyeButton = styled.button`
+  position: absolute;
+  top: 0;
+  right: 0;
+  height: 100%;
+  width: 2.7rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: ${({ theme }) => theme.colors.textMuted};
+  transition: color ${({ theme }) => theme.transitions.fast};
+
+  svg { width: 18px; height: 18px; }
+
+  &:hover,
+  &:focus-visible { color: ${({ theme }) => theme.colors.text}; }
+`;
+
 export const ErrorMessage = styled.p`
   font-size: 0.62rem;
   letter-spacing: 0.05em;

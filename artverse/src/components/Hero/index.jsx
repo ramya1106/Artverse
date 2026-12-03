@@ -16,10 +16,13 @@ import {
   ScrollImage,
 } from './styledComponents';
 
+// How many seconds one column takes for a full loop. The columns move at slightly different speeds
+// so the hero feels alive, but all of them are slow and gentle. (These were 30, 24 and 38 seconds,
+// which was fast enough to make some visitors dizzy.)
 const COLUMN_CONFIG = [
-  { duration: 30, offset: 0 },
-  { duration: 24, offset: -40 },
-  { duration: 38, offset: -80 },
+  { duration: 180, offset: 0 },
+  { duration: 144, offset: -40 },
+  { duration: 228, offset: -80 },
 ];
 
 // Placeholder photos shown only when the gallery has no images yet

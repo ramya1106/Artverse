@@ -32,6 +32,7 @@ const StatsBar = () => {
     { raw: stats?.instagramFollowers, label: 'Instagram Followers' },
     { raw: stats?.totalDownloads,     label: 'Total Downloads'     },
     { raw: stats?.totalPosts,         label: 'Artworks Published'  },
+    { raw: stats?.totalViews,         label: 'Website Views'       },
   ];
 
   return (

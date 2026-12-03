@@ -3,17 +3,25 @@
 // In development the paths start with /artverse and Vite's proxy (vite.config.js) forwards them
 // to the backend. When the website and backend are on different domains in production, set
 // VITE_API_URL (for example https://api.mysite.com) before building.
-const API_BASE = import.meta.env.VITE_API_URL || '';
+export const API_BASE = import.meta.env.VITE_API_URL || '';
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
 // Runs a request and returns the JSON. If the server says no, it throws an Error with the
 // server's message (or the fallback text) and keeps the status code on error.status.
 const request = async (path, options = {}, fallbackMsg = 'Request failed') => {
-  const res = await fetch(`${API_BASE}${path}`, options);
+  let res;
+  try {
+    res = await fetch(`${API_BASE}${path}`, options);
+  } catch {
+    // fetch only throws when no answer came back at all, for example the connection dropped
+    throw new Error('Could not reach the server. Check your connection and try again.');
+  }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    const error = new Error(body.error || fallbackMsg);
+    // A server or proxy that refuses a big upload by itself does not send our JSON
+    const tooLarge = res.status === 413 ? 'The file is too large for the server to accept.' : null;
+    const error = new Error(body.error || tooLarge || fallbackMsg);
     error.status = res.status;
     throw error;
   }
@@ -56,11 +64,14 @@ export const checkAdminSession = () =>
 
 // Public gallery data
 
-export const fetchGallery = () =>
-  request('/artverse/gallery', {}, 'Failed to fetch gallery');
+// device is optional ('Mobile' or 'Desktop'), without it every artwork is returned
+const deviceQuery = (device) => (device ? `?device=${encodeURIComponent(device)}` : '');
 
-export const fetchGalleryByCategory = (category) =>
-  request(`/artverse/gallery/${encodeURIComponent(category)}`, {}, 'Failed to fetch gallery');
+export const fetchGallery = (device) =>
+  request(`/artverse/gallery${deviceQuery(device)}`, {}, 'Failed to fetch gallery');
+
+export const fetchGalleryByCategory = (category, device) =>
+  request(`/artverse/gallery/${encodeURIComponent(category)}${deviceQuery(device)}`, {}, 'Failed to fetch gallery');
 
 export const fetchLatest = () =>
   request('/artverse/latest', {}, 'Failed to fetch latest');
@@ -74,24 +85,31 @@ export const fetchPricing = () =>
 
 // Admin actions
 
-// Takes either (file, category) or a ready made FormData.
-export const uploadArtwork = (fileOrFormData, category) => {
+// Takes (file, { category, device, width, height }) or a ready made FormData.
+// width and height are only needed for videos, the browser measures them.
+export const uploadArtwork = (fileOrFormData, details = {}) => {
   let formData = fileOrFormData;
   if (!(fileOrFormData instanceof FormData)) {
     formData = new FormData();
     formData.append('image', fileOrFormData); // the name must match upload.single("image") in the backend
-    formData.append('category', category);
+    formData.append('category', details.category);
+    formData.append('device', details.device);
+    if (details.width && details.height) {
+      formData.append('width', details.width);
+      formData.append('height', details.height);
+    }
   }
   // No Content-Type here, the browser adds it with the multipart boundary.
   return adminRequest('/artverse/upload', { method: 'POST', body: formData }, 'Upload failed');
 };
 
-export const updateArtworkCategory = (id, category) =>
+// changes is { category } and/or { device }
+export const updateArtwork = (id, changes) =>
   adminRequest(`/artverse/admin/gallery/${id}`, {
     method: 'PATCH',
     headers: JSON_HEADERS,
-    body: JSON.stringify({ category }),
-  }, 'Failed to update category');
+    body: JSON.stringify(changes),
+  }, 'Failed to update the artwork');
 
 export const deleteArtwork = (id) =>
   adminRequest(`/artverse/admin/gallery/${id}`, { method: 'DELETE' }, 'Failed to delete artwork');

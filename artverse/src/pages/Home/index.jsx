@@ -60,13 +60,18 @@ const KofiIcon = () => (
 );
 
 const Home = () => {
+  const [device,           setDevice]           = useState('Mobile');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [currentPage,      setCurrentPage]      = useState(1);
   const [totalArtworks,    setTotalArtworks]    = useState(0);
 
-  // Changing the category always goes back to page 1
+  // Changing the device or the category always goes back to page 1
   const handleCategoryChange = useCallback((cat) => {
     setSelectedCategory(cat);
+    setCurrentPage(1);
+  }, []);
+  const handleDeviceChange = useCallback((d) => {
+    setDevice(d);
     setCurrentPage(1);
   }, []);
 
@@ -108,10 +113,13 @@ const Home = () => {
       <GalleryAnchor id="filterbar-anchor" />
       <div id="gallery-section">
         <FilterBar
+          device={device}
+          onDeviceChange={handleDeviceChange}
           selectedCategory={selectedCategory}
           onCategoryChange={handleCategoryChange}
         />
         <Gallery
+          device={device}
           selectedCategory={selectedCategory}
           currentPage={currentPage}
           onTotalChange={setTotalArtworks}
@@ -162,7 +170,7 @@ const Home = () => {
                 <a href="#" onClick={(e) => { e.preventDefault(); scrollTo('latest-drops'); }}>Latest Drops</a>
               </FooterLinkItem>
               <FooterLinkItem>
-                <a href="#" onClick={(e) => { e.preventDefault(); scrollTo('gallery-section'); }}>Epic</a>
+                <a href="#" onClick={(e) => { e.preventDefault(); scrollTo('gallery-section'); }}>Top</a>
               </FooterLinkItem>
               <FooterLinkItem>
                 <a href="#" onClick={(e) => { e.preventDefault(); scrollTo('gallery-section'); }}>Premium</a>

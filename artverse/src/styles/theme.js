@@ -24,7 +24,7 @@ export const theme = {
     lg: '1024px',
   },
   navHeight: '56px',
-  filterBarHeight: '52px',
+  filterBarHeight: '98px',
   transitions: {
     fast: '0.2s cubic-bezier(0.16, 1, 0.3, 1)',
     smooth: '0.3s cubic-bezier(0.16, 1, 0.3, 1)',

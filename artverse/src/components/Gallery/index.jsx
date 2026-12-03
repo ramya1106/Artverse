@@ -43,7 +43,7 @@ const getColumnCount = (windowWidth) => {
 
 // With adminMode the gallery is the same, but clicking a card opens the admin version of the
 // preview modal (stats, edit category, delete) instead of the visitor one.
-const Gallery = ({ selectedCategory, currentPage, onTotalChange, adminMode = false }) => {
+const Gallery = ({ device, selectedCategory, currentPage, onTotalChange, adminMode = false }) => {
   const [artworks, setArtworks] = useState([]);
   const [selected, setSelected] = useState(null);
   const [loading,  setLoading]  = useState(true);
@@ -56,8 +56,8 @@ const Gallery = ({ selectedCategory, currentPage, onTotalChange, adminMode = fal
     const load = async () => {
       try {
         const data = selectedCategory === 'All'
-          ? await fetchGallery()
-          : await fetchGalleryByCategory(selectedCategory);
+          ? await fetchGallery(device)
+          : await fetchGalleryByCategory(selectedCategory, device);
         setArtworks(data);
         if (onTotalChange) onTotalChange(data.length);
       } catch (err) {
@@ -67,16 +67,17 @@ const Gallery = ({ selectedCategory, currentPage, onTotalChange, adminMode = fal
       }
     };
     load();
-    // Only reload when the category changes. onTotalChange is left out on purpose so a parent
-    // re-render can't trigger another fetch.
-  }, [selectedCategory]);
+    // Only reload when the device or the category changes. onTotalChange is left out on purpose so a
+    // parent re-render can't trigger another fetch.
+  }, [device, selectedCategory]);
 
-  // Admin edited a category. Update the card in place, or remove it if it no longer belongs
-  // to the category being filtered.
+  // Admin edited the category or the device. Update the card in place, or remove it if it no longer
+  // belongs to the device and category being shown.
   const handleCategoryChange = (updated) => {
     setSelected(updated);
     setArtworks((prev) => {
-      const next = selectedCategory !== 'All' && updated.category !== selectedCategory
+      const stillShown = updated.device === device && (selectedCategory === 'All' || updated.category === selectedCategory);
+      const next = !stillShown
         ? prev.filter((a) => a._id !== updated._id)
         : prev.map((a) => (a._id === updated._id ? updated : a));
       if (onTotalChange) onTotalChange(next.length);

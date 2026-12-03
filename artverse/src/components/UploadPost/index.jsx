@@ -1,6 +1,8 @@
 import { useState, useCallback, useRef } from 'react';
 import { uploadArtwork } from '../../api';
 import { Spinner, Label } from '../../styles/shared';
+import { DEVICES } from '../../data/artworks';
+import { MAX_IMAGE_MB, MAX_VIDEO_MB, MAX_IMAGE_BYTES, MAX_VIDEO_BYTES, formatFileSize } from '../../data/uploadLimits';
 import {
   FormWrapper,
   DropZone,
@@ -25,7 +27,20 @@ import {
 } from './styledComponents';
 
 // Videos are not listed because they always go to Live Wallpapers
-const IMAGE_CATEGORIES = ['Epic', 'Top', 'Premium'];
+const IMAGE_CATEGORIES = ['Top', 'Premium'];
+
+// Reads the width and height of a picture or video in the browser. Used to suggest Mobile or Desktop,
+// and for a video, to tell the server its shape. Gives null if it cannot be read.
+const measure = (url, isVideo) =>
+  new Promise((resolve) => {
+    const element = document.createElement(isVideo ? 'video' : 'img');
+    const done = (value) => { element.onload = element.onloadedmetadata = element.onerror = null; resolve(value); };
+    element.onload = () => done({ width: element.naturalWidth, height: element.naturalHeight });
+    element.onloadedmetadata = () => done({ width: element.videoWidth, height: element.videoHeight });
+    element.onerror = () => done(null);
+    setTimeout(() => done(null), 8000);
+    element.src = url;
+  });
 
 const UploadIcon = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
@@ -52,7 +67,9 @@ const UploadPost = () => {
   const [file,      setFile]      = useState(null);
   const [preview,   setPreview]   = useState(null);
   const [isVideo,   setIsVideo]   = useState(false);
-  const [category,  setCategory]  = useState('Epic');
+  const [category,  setCategory]  = useState('Top');
+  const [device,    setDevice]    = useState('Mobile');
+  const [size,      setSize]      = useState(null); // { width, height } of the chosen file
   const [dragging,  setDragging]  = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error,     setError]     = useState(null);
@@ -67,11 +84,31 @@ const UploadPost = () => {
       setError('Only image files and MP4 videos are supported.');
       return;
     }
+    // The backend checks the size again, this just tells the artist straight away
+    if (f.size === 0) {
+      setError('This file is empty.');
+      return;
+    }
+    if (f.size > (fileIsVideo ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES)) {
+      setError(fileIsVideo
+        ? `This video is ${formatFileSize(f.size)}. Videos can be up to ${MAX_VIDEO_MB} MB.`
+        : `This image is ${formatFileSize(f.size)}. Images can be up to ${MAX_IMAGE_MB} MB.`);
+      if (inputRef.current) inputRef.current.value = ''; // so the same file can be picked again after it is fixed
+      return;
+    }
     setFile(f);
     setIsVideo(fileIsVideo);
-    setPreview(URL.createObjectURL(f));
+    const url = URL.createObjectURL(f);
+    setPreview(url);
     setError(null);
+    setSize(null);
     if (fileIsVideo) setCategory('Live Wallpapers');
+    // Taller than wide is suggested as Mobile, anything else as Desktop. The artist can change it.
+    measure(url, fileIsVideo).then((found) => {
+      if (!found || !found.width || !found.height) return;
+      setSize(found);
+      setDevice(found.height > found.width ? 'Mobile' : 'Desktop');
+    });
   }, []);
 
   const handleDrop      = useCallback((e) => { e.preventDefault(); setDragging(false); processFile(e.dataTransfer.files[0]); }, [processFile]);
@@ -84,7 +121,9 @@ const UploadPost = () => {
     setPreview(null);
     setIsVideo(false);
     setError(null);
-    setCategory('Epic');
+    setCategory('Top');
+    setDevice('Mobile');
+    setSize(null);
     if (inputRef.current) inputRef.current.value = '';
   };
 
@@ -93,7 +132,7 @@ const UploadPost = () => {
     setUploading(true);
     setError(null);
     try {
-      await uploadArtwork(file, category);
+      await uploadArtwork(file, { category, device, ...(isVideo && size ? size : {}) });
       setSuccess(true);
     } catch (err) {
       setError(err.message);
@@ -113,7 +152,7 @@ const UploadPost = () => {
       <SuccessCard>
         <SuccessIconWrapper><CheckIcon /></SuccessIconWrapper>
         <SuccessTitle>{isVideo ? 'Wallpaper Published' : 'Artwork Published'}</SuccessTitle>
-        <SuccessSub>"{file?.name}" added to {category}.</SuccessSub>
+        <SuccessSub>"{file?.name}" added to {device} · {category}.</SuccessSub>
         <ResetButton onClick={handleReset}>Upload another</ResetButton>
       </SuccessCard>
     );
@@ -131,7 +170,7 @@ const UploadPost = () => {
         >
           <DropIcon><UploadIcon /></DropIcon>
           <DropLabel>Drop image or video here or <span>browse files</span></DropLabel>
-          <DropHint>Images: JPG, PNG, WEBP — Videos: MP4 (max 100MB)</DropHint>
+          <DropHint>Images: JPG, PNG, WEBP (up to {MAX_IMAGE_MB} MB) — Videos: MP4 (up to {MAX_VIDEO_MB} MB)</DropHint>
           <HiddenInput
             ref={inputRef}
             type="file"
@@ -152,6 +191,19 @@ const UploadPost = () => {
           </PreviewOverlay>
         </PreviewWrapper>
       )}
+
+      <FormGroup>
+        <Label htmlFor="device">Device</Label>
+        <Select
+          id="device"
+          value={device}
+          onChange={(e) => setDevice(e.target.value)}
+        >
+          {DEVICES.map((d) => (
+            <option key={d} value={d}>{d}</option>
+          ))}
+        </Select>
+      </FormGroup>
 
       {isVideo ? (
         <VideoBadge>

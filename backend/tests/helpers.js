@@ -7,9 +7,9 @@
 //
 // Cloudinary and Razorpay are never called. Cloudinary is replaced by fakes.
 
+import http from "node:http";
 import bcrypt from "bcryptjs";
 import mongoose from "mongoose";
-import { v2 as cloudinary } from "cloudinary";
 
 const dbName = (process.env.MONGO_URI || "").split("?")[0].split("/").pop();
 if (!dbName.endsWith("_test")) {
@@ -28,9 +28,18 @@ Object.assign(process.env, {
   JWT_SECRET: "test-jwt-secret",
   RAZORPAY_KEY_ID: "rzp_test_x",
   RAZORPAY_KEY_SECRET: "test-razorpay-secret",
+  // R2 settings. Links are signed on this machine, nothing is ever sent to R2 by the tests.
+  R2_ACCOUNT_ID: "testaccount",
+  R2_ACCESS_KEY_ID: "test-access-key",
+  R2_SECRET_ACCESS_KEY: "test-secret-key",
+  R2_BUCKET_ORIGINALS: "artverse-originals",
+  R2_BUCKET_PUBLIC: "artverse-public",
+  R2_PUBLIC_URL: "https://media.example.test",
+  // Only used to check that artworks stored in Cloudinary before the move still get a download link
   CLOUD_NAME: "democloud",
   API_KEY: "123456",
   API_SECRET: "test-cloudinary-secret",
+  RAZORPAY_WEBHOOK_SECRET: "test-webhook-secret",
   CLIENT_ORIGIN: "http://localhost:5173",
   TRUST_PROXY: "1", // lets the tests pretend to be different visitors with X-Forwarded-For
 });
@@ -65,7 +74,7 @@ export const adminToken = async () => {
 
 export const db = () => mongoose.connection.db;
 export const oid = () => new mongoose.Types.ObjectId();
-export { mongoose, cloudinary };
+export { mongoose };
 
 export const clearAll = async () => {
   for (const name of ["gallery", "download", "payments", "stats"]) await db().collection(name).deleteMany({});
@@ -86,14 +95,47 @@ export const api = async (path, { method = "GET", token, body, form, headers = {
   return { status: res.status, json };
 };
 
-export const imageForm = (category = "Epic") => {
+// Sends a multipart upload of "size" bytes without ever holding the file in memory, so even a 100 MB
+// upload can be tested with small memory. The bytes are zeros. abortAfter stops the request half way.
+export const streamUpload = ({ token, filename = "a.png", mimetype = "image/png", size, category = "Top", device = "Mobile", abortAfter, field = "image" }) =>
+  new Promise((resolve, reject) => {
+    const boundary = "----artverse" + Math.random().toString(16).slice(2);
+    const head = Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${field}"; filename="${filename}"\r\nContent-Type: ${mimetype}\r\n\r\n`);
+    const tail = Buffer.from(`\r\n--${boundary}\r\nContent-Disposition: form-data; name="category"\r\n\r\n${category}\r\n--${boundary}\r\nContent-Disposition: form-data; name="device"\r\n\r\n${device}\r\n--${boundary}--\r\n`);
+    const req = http.request({
+      host: "127.0.0.1", port: PORT, path: "/artverse/upload", method: "POST",
+      headers: { "Content-Type": `multipart/form-data; boundary=${boundary}`, "Content-Length": head.length + size + tail.length, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    }, (res) => {
+      const parts = [];
+      res.on("data", (c) => parts.push(c));
+      res.on("end", () => { let json = null; try { json = JSON.parse(Buffer.concat(parts).toString()); } catch { /* not json */ } resolve({ status: res.statusCode, json }); });
+    });
+    req.on("error", (err) => (abortAfter ? resolve({ aborted: true }) : reject(err)));
+    const piece = Buffer.alloc(1024 * 1024);
+    let sent = 0;
+    req.write(head);
+    const pump = () => {
+      while (sent < size) {
+        if (abortAfter !== undefined && sent >= abortAfter) { setTimeout(() => req.destroy(), 20); return; }
+        const n = Math.min(piece.length, size - sent);
+        sent += n;
+        if (!req.write(n === piece.length ? piece : piece.subarray(0, n))) return req.once("drain", pump);
+      }
+      req.end(tail);
+    };
+    pump();
+  });
+
+export const imageForm = (category = "Top", device = "Mobile") => {
   const form = new FormData();
   form.append("image", new Blob([Buffer.from("fake image bytes")], { type: "image/png" }), "a.png");
   form.append("category", category);
+  form.append("device", device);
   return form;
 };
 export const videoForm = () => {
   const form = new FormData();
   form.append("image", new Blob([Buffer.from("fake video bytes")], { type: "video/mp4" }), "a.mp4");
+  form.append("device", "Mobile");
   return form;
 };

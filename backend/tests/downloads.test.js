@@ -5,6 +5,7 @@ import { media } from "../media.js";
 import { istDay, visitorKeyFor, resetLinkLimit } from "../visitors.js";
 
 const DAY = 24 * 60 * 60 * 1000;
+const realMedia = { ...media };
 let token, signedCalls;
 
 before(async () => { await startServer(); token = await adminToken(); });
@@ -13,20 +14,23 @@ beforeEach(async () => {
   await clearAll();
   resetLinkLimit();
   signedCalls = [];
-  media.signedDownloadUrl = ({ publicId, format }) => {
-    signedCalls.push(publicId);
-    return { url: `https://signed.example/${publicId}.${format}?sig=abc`, expiresAt: 1999999999 };
+  // The real link maker is used (links are signed on this machine, no network). It only records who asked.
+  // Only signed links are recorded, a public address is not "a link that was signed".
+  media.downloadLink = async (artwork, ...rest) => {
+    const link = await realMedia.downloadLink(artwork, ...rest);
+    if (/X-Amz-Signature=|signature=/.test(link.url)) signedCalls.push(String(artwork._id));
+    return link;
   };
 });
 
-// category: "Top" costs money, everything else is free (see PRICE_MAP in index.js)
-const addArtwork = async ({ category = "Epic", mediaType = "image", protectedOriginal = true } = {}) => {
+// category: "Premium" costs money (Re 1 until PREMIUM_PRICE_RUPEES is set), everything else is free (see PRICE_MAP in index.js)
+const addArtwork = async ({ category = "Top", mediaType = "image", protectedOriginal = true } = {}) => {
   const doc = {
-    imageURL: protectedOriginal ? "https://res.cloudinary.com/democloud/image/upload/v1/artverse/previews/p1.jpg" : "https://res.cloudinary.com/democloud/image/upload/v1/artverse/old.jpg",
+    imageURL: protectedOriginal ? "https://media.example.test/previews/p1.webp" : "https://res.cloudinary.com/democloud/image/upload/v1/artverse/old.jpg",
     category, mediaType, width: 100, height: 100, date_created: new Date(),
   };
-  if (mediaType === "image" && protectedOriginal) Object.assign(doc, { originalPublicId: "artverse/originals/o1", originalFormat: "png", previewPublicId: "artverse/previews/p1", originalProtected: true });
-  if (mediaType === "video") doc.imageURL = "https://res.cloudinary.com/democloud/video/upload/v1/artverse/clip.mp4";
+  if (mediaType === "image" && protectedOriginal) Object.assign(doc, { storage: "r2", originalKey: "originals/o1.png", previewKey: "previews/p1.webp", originalProtected: true });
+  if (mediaType === "video") Object.assign(doc, { storage: "r2", videoKey: "videos/v1.mp4", imageURL: "https://media.example.test/videos/v1.mp4" });
   return String((await db().collection("gallery").insertOne(doc)).insertedId);
 };
 
@@ -40,6 +44,16 @@ const addPayment = async (artworkId, over = {}) => {
 
 const download = (id, { ip = "10.0.0.1", ua = "Browser/1", paymentId } = {}) =>
   api(`/artverse/download/${id}`, { method: "POST", headers: { "X-Forwarded-For": ip, "User-Agent": ua }, body: paymentId ? { razorpay_payment_id: paymentId } : {} });
+
+// A link to the PRIVATE bucket, signed here, that expires in 5 minutes and saves the file as artverse-<id>.png
+const assertSignedOriginal = (link) => {
+  const u = new URL(link);
+  assert.ok(u.hostname.includes("artverse-originals") || u.pathname.includes("artverse-originals"), link);
+  assert.ok(u.pathname.endsWith("originals/o1.png"), link);
+  assert.equal(u.searchParams.get("X-Amz-Expires"), "300");
+  assert.ok(u.searchParams.get("X-Amz-Signature"));
+  assert.match(decodeURIComponent(u.searchParams.get("response-content-disposition")), /attachment; filename="artverse-[0-9a-f]{24}\.png"/);
+};
 
 const rows = (filter = {}) => db().collection("download").find(filter).toArray();
 
@@ -64,7 +78,7 @@ describe("free downloads", () => {
     const id = await addArtwork();
     const res = await download(id, { ip: "203.0.113.7" });
     assert.equal(res.status, 200);
-    assert.equal(res.json.url, "https://signed.example/artverse/originals/o1.png?sig=abc");
+    assertSignedOriginal(res.json.url);
     assert.equal(res.json.counted, true);
     const saved = await rows();
     assert.equal(saved.length, 1);
@@ -110,7 +124,7 @@ describe("free downloads", () => {
     assert.equal((await rows()).length, 1);
   });
 
-  it("artworks that were not migrated yet still download from their public file", async () => {
+  it("an old image from before the protection existed still downloads from its public file", async () => {
     const id = await addArtwork({ protectedOriginal: false });
     const res = await download(id);
     assert.equal(res.json.url, "https://res.cloudinary.com/democloud/image/upload/v1/artverse/old.jpg");
@@ -118,10 +132,20 @@ describe("free downloads", () => {
     assert.deepEqual(signedCalls, []);
   });
 
+  it("an older artwork whose original is private in Cloudinary still gets a signed Cloudinary link", async () => {
+    const doc = await db().collection("gallery").insertOne({ imageURL: "https://res.cloudinary.com/democloud/image/upload/v1/artverse/previews/p1.jpg", category: "Top", mediaType: "image", device: "Mobile",
+      originalProtected: true, originalPublicId: "artverse/originals/o1", originalFormat: "png", date_created: new Date() });
+    const res = await download(String(doc.insertedId));
+    assert.equal(res.status, 200);
+    assert.match(res.json.url, /^https:\/\/api\.cloudinary\.com\/v1_1\/democloud\/image\/download\?/);
+    assert.match(res.json.url, /signature=[0-9a-f]{40}/);
+    assert.equal(res.json.counted, true);
+  });
+
   it("videos stay public and free, and are never signed", async () => {
     const id = await addArtwork({ category: "Live Wallpapers", mediaType: "video" });
     const res = await download(id);
-    assert.match(res.json.url, /clip\.mp4$/);
+    assert.equal(res.json.url, "https://media.example.test/videos/v1.mp4");
     assert.equal(res.json.counted, true);
     assert.deepEqual(signedCalls, []);
   });
@@ -154,14 +178,14 @@ describe("free downloads", () => {
 
 describe("paid downloads", () => {
   it("gives no link without a payment id", async () => {
-    const id = await addArtwork({ category: "Top" });
+    const id = await addArtwork({ category: "Premium" });
     assert.equal((await download(id)).status, 402);
     assert.equal((await rows()).length, 0);
     assert.deepEqual(signedCalls, []);
   });
 
   it("gives no link for an unknown payment id, a payment for another artwork, or an unpaid, failed or refunded payment", async () => {
-    const id = await addArtwork({ category: "Top" }), other = await addArtwork({ category: "Top" });
+    const id = await addArtwork({ category: "Premium" }), other = await addArtwork({ category: "Premium" });
     const ok = await addPayment(other);
     const created = await addPayment(id, { status: "created", razorpayPaymentId: undefined });
     const failed = await addPayment(id, { status: "failed" });
@@ -174,18 +198,18 @@ describe("paid downloads", () => {
   });
 
   it("only accepts a payment id as plain text, not as an object that could match everything", async () => {
-    const id = await addArtwork({ category: "Top" });
+    const id = await addArtwork({ category: "Premium" });
     await addPayment(id);
     const res = await api(`/artverse/download/${id}`, { method: "POST", body: { razorpay_payment_id: { $ne: null } } });
     assert.equal(res.status, 402);
   });
 
   it("gives a link after a verified payment and counts it once", async () => {
-    const id = await addArtwork({ category: "Top" });
+    const id = await addArtwork({ category: "Premium" });
     const pay = await addPayment(id);
     const res = await download(id, { paymentId: pay.razorpayPaymentId });
     assert.equal(res.status, 200);
-    assert.match(res.json.url, /^https:\/\/signed\.example\/artverse\/originals\/o1\.png/);
+    assertSignedOriginal(res.json.url);
     assert.equal(res.json.counted, true);
     const saved = await rows();
     assert.equal(saved.length, 1);
@@ -194,7 +218,7 @@ describe("paid downloads", () => {
   });
 
   it("a fresh link can be requested again without paying again, and is not counted again", async () => {
-    const id = await addArtwork({ category: "Top" });
+    const id = await addArtwork({ category: "Premium" });
     const pay = await addPayment(id);
     await download(id, { paymentId: pay.razorpayPaymentId });
     const again = await download(id, { paymentId: pay.razorpayPaymentId, ip: "10.9.9.9" });
@@ -206,7 +230,7 @@ describe("paid downloads", () => {
   });
 
   it("a payment that was counted before this change is not counted again", async () => {
-    const id = await addArtwork({ category: "Top" });
+    const id = await addArtwork({ category: "Premium" });
     const pay = await addPayment(id, { downloadCounted: true });
     await db().collection("download").insertOne({ artworkId: id, paymentId: pay.razorpayPaymentId, date_time: new Date("2025-01-01") });
     const res = await download(id, { paymentId: pay.razorpayPaymentId });
@@ -216,7 +240,7 @@ describe("paid downloads", () => {
   });
 
   it("a download that failed before the first link can still be retried (counted only after a link was made)", async () => {
-    const id = await addArtwork({ category: "Top" });
+    const id = await addArtwork({ category: "Premium" });
     const pay = await addPayment(id);
     const Download = mongoose.models.Download, original = Download.create;
     Download.create = async () => { throw new Error("db down"); };
@@ -231,7 +255,7 @@ describe("paid downloads", () => {
   });
 
   it("simultaneous requests for one payment count once", async () => {
-    const id = await addArtwork({ category: "Top" });
+    const id = await addArtwork({ category: "Premium" });
     const pay = await addPayment(id);
     const all = await Promise.all(Array.from({ length: 8 }, (_, i) => download(id, { paymentId: pay.razorpayPaymentId, ip: `10.1.1.${i}` })));
     assert.ok(all.every((r) => r.status === 200));
@@ -240,7 +264,7 @@ describe("paid downloads", () => {
   });
 
   it("partly refunded payments can still download, fully refunded ones cannot", async () => {
-    const id = await addArtwork({ category: "Top" });
+    const id = await addArtwork({ category: "Premium" });
     const part = await addPayment(id, { status: "partially_refunded", refundedAmount: 50 });
     assert.equal((await download(id, { paymentId: part.razorpayPaymentId })).status, 200);
     await db().collection("payments").updateOne({ razorpayPaymentId: part.razorpayPaymentId }, { $set: { status: "refunded", refundedAmount: 100 } });
@@ -248,7 +272,7 @@ describe("paid downloads", () => {
   });
 
   it("allows a fresh link for 30 days after payment and not after", async () => {
-    const id = await addArtwork({ category: "Top" });
+    const id = await addArtwork({ category: "Premium" });
     const recent = await addPayment(id, { verifiedAt: new Date(Date.now() - 29 * DAY) });
     const old = await addPayment(id, { verifiedAt: new Date(Date.now() - 31 * DAY) });
     assert.equal((await download(id, { paymentId: recent.razorpayPaymentId })).status, 200);
@@ -257,15 +281,15 @@ describe("paid downloads", () => {
     assert.match(late.json.error, /30 days/);
   });
 
-  it("works for a paid artwork that was not migrated yet", async () => {
-    const id = await addArtwork({ category: "Top", protectedOriginal: false });
+  it("works for a paid old image from before the protection existed", async () => {
+    const id = await addArtwork({ category: "Premium", protectedOriginal: false });
     const pay = await addPayment(id);
     const res = await download(id, { paymentId: pay.razorpayPaymentId });
     assert.equal(res.json.url, "https://res.cloudinary.com/democloud/image/upload/v1/artverse/old.jpg");
   });
 
   it("the admin purchase and download numbers keep working", async () => {
-    const id = await addArtwork({ category: "Top" });
+    const id = await addArtwork({ category: "Premium" });
     const pay = await addPayment(id);
     await download(id, { paymentId: pay.razorpayPaymentId });
     await download(id, { paymentId: pay.razorpayPaymentId });
@@ -276,10 +300,10 @@ describe("paid downloads", () => {
 
 describe("bypass attempts", () => {
   it("the public preview URL is the only address the site ever receives for a protected image", async () => {
-    const id = await addArtwork({ category: "Top" });
-    for (const path of ["/artverse/gallery", "/artverse/gallery/Top", "/artverse/latest"]) {
+    const id = await addArtwork({ category: "Premium" });
+    for (const path of ["/artverse/gallery", "/artverse/gallery/Premium", "/artverse/latest"]) {
       const body = JSON.stringify((await api(path)).json);
-      assert.ok(body.includes("previews/p1.jpg"), path);
+      assert.ok(body.includes("previews/p1.webp"), path);
       assert.equal(body.includes("originals"), false, path);
     }
     const denied = await download(id);
@@ -287,7 +311,7 @@ describe("bypass attempts", () => {
   });
 
   it("the payment routes and the revenue are not touched by downloads", async () => {
-    const id = await addArtwork({ category: "Top" });
+    const id = await addArtwork({ category: "Premium" });
     const pay = await addPayment(id, { amount: 100 });
     await download(id, { paymentId: pay.razorpayPaymentId });
     const rev = await api("/artverse/admin/revenue", { token });

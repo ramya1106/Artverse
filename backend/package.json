@@ -7,24 +7,26 @@
     "start": "node index.js",
     "dev": "node index.js",
     "test": "node --test --test-concurrency=1 tests/*.test.js",
-    "backup": "node scripts/backup-originals.js",
-    "migrate": "node scripts/migrate-originals.js",
     "verify-protection": "node scripts/verify-protection.js",
-    "staging-test": "node scripts/staging-test.js"
+    "staging-test": "node scripts/staging-test.js",
+    "reset-test-data": "node scripts/reset-test-data.js"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "module",
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1179.0",
+    "@aws-sdk/lib-storage": "^3.1179.0",
+    "@aws-sdk/s3-request-presigner": "^3.1179.0",
     "bcryptjs": "^3.0.3",
-    "cloudinary": "^2.10.0",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.6.1",
     "multer": "^2.1.1",
-    "razorpay": "^2.9.8"
+    "razorpay": "^2.9.8",
+    "sharp": "^0.35.6"
   }
 }

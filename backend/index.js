@@ -10,25 +10,17 @@
 import express from "express";
 import dotenv from "dotenv";
 import mongoose from "mongoose";
-import { v2 as cloudinary } from "cloudinary";
-import multer from "multer";
+import fs from "fs";
 import cors from "cors";
 import crypto from "crypto";
 import Razorpay from "razorpay";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { media, assetsToDestroy } from "./media.js";
-import { istDay, visitorKeyFor, tooManyLinkRequests } from "./visitors.js";
+import { receiveUpload, describeUploadError } from "./uploads.js";
+import { istDay, visitorKeyFor, tooManyLinkRequests, tooManyViewRequests, looksLikeBot } from "./visitors.js";
 
 dotenv.config();
-
-// Cloudinary
-cloudinary.config({
-  cloud_name: process.env.CLOUD_NAME,
-  api_key:    process.env.API_KEY,
-  api_secret: process.env.API_SECRET,
-  secure:     true,
-});
 
 // Razorpay
 const razorpay = new Razorpay({
@@ -36,24 +28,13 @@ const razorpay = new Razorpay({
   key_secret: process.env.RAZORPAY_KEY_SECRET,
 });
 
-// Multer
-// Files are kept in memory and sent straight to Cloudinary, nothing is saved on the server disk.
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 100 * 1024 * 1024 },
-  fileFilter: (req, file, cb) => {
-    const isImage = file.mimetype.startsWith("image/");
-    const isVideo = file.mimetype === "video/mp4";
-    if (isImage || isVideo) cb(null, true);
-    else cb(new Error("Only images and MP4 videos are allowed"), false);
-  },
-});
-
 // MongoDB
 const connectDB = async () => {
   try {
     await mongoose.connect(process.env.MONGO_URI);
     console.log("Database connected");
+    await fillMissingDevices();
+    await ensureStatsDocument();
   } catch (error) {
     console.error(error.message);
     process.exit(1);
@@ -70,23 +51,46 @@ const gallerySchema = new mongoose.Schema(
     height:    Number,
     date_created: { type: Date, default: Date.now },
 
-    // Images only. The real file is stored privately in Cloudinary and is never sent to the browser.
-    // select:false keeps these out of every query unless a route asks for them on purpose.
+    // Mobile or Desktop. Artworks from before this existed get it filled in when the server starts.
+    device: { type: String, enum: ["Mobile", "Desktop"] },
+
+    // "r2" for everything uploaded since the move to Cloudflare R2. Older artworks have no value
+    // and are still stored in Cloudinary.
+    storage: String,
+
+    // Where the files are in R2. They are internal and never sent to the browser. The real, full size
+    // original of an image is in the private bucket. select:false keeps these out of every query
+    // unless a route asks for them on purpose.
+    originalKey: { type: String, select: false },
+    previewKey:  { type: String, select: false },
+    videoKey:    { type: String, select: false },
+    originalProtected: { type: Boolean, default: false },
+
+    // Older artworks only: where their private original is in Cloudinary (see legacyCloudinary.js)
     originalPublicId: { type: String, select: false },
     originalFormat:   { type: String, select: false },
     previewPublicId:  { type: String, select: false },
-    // The old public copy of an artwork that was migrated. Only exists until the migration is finalized.
-    legacyPublicId:   { type: String, select: false },
-    legacyImageURL:   { type: String, select: false }, // where the artwork pointed before it was migrated
-    originalProtected: { type: Boolean, default: false },
   },
   { versionKey: false }
 );
 
-// Prices live here on the server so a user can never choose their own price.
-// Prices are in rupees and 0 means free. Change a price here to change what is charged.
-const CATEGORIES = ["Epic", "Top", "Premium", "Live Wallpapers"];
-const PRICE_MAP  = { Epic: 0, Top: 1, Premium: 0, "Live Wallpapers": 0 };
+// Mobile or Desktop, and the subcategories under them. "All" is only a filter, not a real category.
+// "Epic" is an older category. It is not offered any more, but artworks that already have it keep it,
+// they show under All and can be moved to another category by the admin.
+const DEVICES    = ["Mobile", "Desktop"];
+const CATEGORIES = ["Top", "Premium", "Live Wallpapers"];
+
+// Prices live here on the server so a user can never choose their own price. Prices are in rupees and
+// 0 means free. Only Premium costs money. Change the price with PREMIUM_PRICE_RUPEES in .env (for
+// example 100), no code change is needed. Viewing an artwork is always free, the price is only asked
+// for when the original is downloaded.
+const parsePrice = (value) => {
+  if (value === undefined || value === "") return 1; // the test price until it is set in .env
+  const price = Number(value);
+  if (!Number.isFinite(price) || price < 0) throw new Error(`PREMIUM_PRICE_RUPEES must be a number of rupees, 0 or more. It is "${value}".`);
+  return price;
+};
+const PRICE_MAP = { Epic: 0, Top: 0, Premium: parsePrice(process.env.PREMIUM_PRICE_RUPEES), "Live Wallpapers": 0 };
 const getPriceRupees = (category) => PRICE_MAP[category] ?? 0;
 // Videos are free only for now. The download route ignores prices for videos.
 if (PRICE_MAP["Live Wallpapers"] > 0) console.warn("Live Wallpapers has a price, but videos cannot be sold yet.");
@@ -107,7 +111,7 @@ const downloadSchema = new mongoose.Schema(
 );
 
 const statsSchema = new mongoose.Schema(
-  { instagramFollowers: Number },
+  { instagramFollowers: Number, totalViews: { type: Number, default: 0 } },
   { versionKey: false }
 );
 
@@ -148,8 +152,8 @@ const Payment  = mongoose.model("Payment",  paymentSchema,  "payments");
 const REVENUE_STATUSES = ["paid", "partially_refunded", "refunded"];
 const isValidId = (id) => mongoose.Types.ObjectId.isValid(id);
 
-// The Cloudinary ids are internal, so they are removed before an artwork is sent to the browser.
-const INTERNAL_FIELDS = ["originalPublicId", "originalFormat", "previewPublicId", "legacyPublicId", "legacyImageURL"];
+// The storage keys are internal, so they are removed before an artwork is sent to the browser.
+const INTERNAL_FIELDS = ["originalKey", "previewKey", "videoKey", "originalPublicId", "originalFormat", "previewPublicId"];
 const toPublic = (doc) => {
   const obj = doc.toObject();
   INTERNAL_FIELDS.forEach((field) => delete obj[field]);
@@ -161,6 +165,33 @@ const mediaCategoryError = (isVideo, category) => {
   if (isVideo && category !== "Live Wallpapers") return "Videos must stay in Live Wallpapers";
   if (!isVideo && category === "Live Wallpapers") return "Only videos can be Live Wallpapers";
   return null;
+};
+
+// Artworks from before Mobile and Desktop existed have no device. They get one from their shape: taller
+// than wide is Mobile, anything else is Desktop. It only fills in what is missing, so it is safe to
+// run at every start, and the admin can change it later.
+export const fillMissingDevices = async () => {
+  try {
+    const missing = await Gallery.collection.find({ device: { $exists: false } }, { projection: { width: 1, height: 1 } }).toArray();
+    if (!missing.length) return;
+    await Gallery.collection.bulkWrite(missing.map((doc) => ({
+      updateOne: { filter: { _id: doc._id }, update: { $set: { device: doc.height > doc.width ? "Mobile" : "Desktop" } } },
+    })));
+    console.log(`Set Mobile or Desktop on ${missing.length} older artwork(s)`);
+  } catch (err) {
+    console.error("Could not fill in Mobile or Desktop for older artworks:", err.message);
+  }
+};
+
+// There is one stats record, it holds the follower count and the number of website views. It is created
+// here at start, so visitors arriving at the same moment on a brand new database can never each create
+// their own copy.
+export const ensureStatsDocument = async () => {
+  try {
+    if (!(await Stats.exists({}))) await Stats.create({ instagramFollowers: 0, totalViews: 0 });
+  } catch (err) {
+    console.error("Could not create the stats record:", err.message);
+  }
 };
 
 // Express
@@ -245,17 +276,32 @@ const requireAdmin = (req, res, next) => {
 app.get("/artverse/admin/me", requireAdmin, (req, res) => res.json({ ok: true }));
 
 // Gallery routes
+// Both can be narrowed to one device with ?device=Mobile or ?device=Desktop
+const galleryFilter = (req) => {
+  const filter = {};
+  const { category } = req.params;
+  if (category && category !== "All") filter.category = category;
+  if (req.query.device) {
+    if (!DEVICES.includes(req.query.device)) return null;
+    filter.device = req.query.device;
+  }
+  return filter;
+};
+
 app.get("/artverse/gallery", async (req, res) => {
+  const filter = galleryFilter(req);
+  if (!filter) return res.status(400).json({ error: "Invalid device" });
   try {
-    const gallery = await Gallery.find().sort({ date_created: -1 });
+    const gallery = await Gallery.find(filter).sort({ date_created: -1 });
     res.json(gallery);
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 app.get("/artverse/gallery/:category", async (req, res) => {
-  const { category } = req.params;
+  const filter = galleryFilter(req);
+  if (!filter) return res.status(400).json({ error: "Invalid device" });
   try {
-    const gallery = await Gallery.find({ category }).sort({ date_created: -1 });
+    const gallery = await Gallery.find(filter).sort({ date_created: -1 });
     res.json(gallery);
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
@@ -268,55 +314,65 @@ app.get("/artverse/latest", async (req, res) => {
 });
 
 // Upload
-app.post("/artverse/upload", requireAdmin, upload.single("image"), async (req, res) => {
+
+// The file is received by receiveUpload (uploads.js): images up to 50 MB, videos up to 100 MB.
+// It is saved as a temporary file and streamed to R2, and the temporary file is always deleted at
+// the end, whether the upload worked or not.
+app.post("/artverse/upload", requireAdmin, receiveUpload, async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: "No file provided" });
 
     const isVideo  = req.file.mimetype === "video/mp4";
+    const { device } = req.body;
     // Videos always go to Live Wallpapers, the admin only picks a category for images.
     const category = isVideo ? "Live Wallpapers" : req.body.category;
 
+    if (!DEVICES.includes(device)) return res.status(400).json({ error: "Choose Mobile or Desktop" });
     if (!category) return res.status(400).json({ error: "Category is required" });
     if (!CATEGORIES.includes(category)) return res.status(400).json({ error: "Invalid category" });
     const ruleError = mediaCategoryError(isVideo, category);
     if (ruleError) return res.status(400).json({ error: ruleError });
 
-    // Videos stay public and keep the old behaviour.
+    // Videos stay public and free. The browser measures the video and sends its size, which only
+    // decides the shape of its card in the gallery.
     if (isVideo) {
-      const result = await media.uploadVideo(req.file.buffer);
-      const saved = await Gallery.create({
-        imageURL: result.secure_url,
-        category,
-        mediaType: "video",
-        width:  result.width,
-        height: result.height,
-      });
-      return res.json(toPublic(saved));
+      const video = await media.uploadVideo(req.file.path);
+      try {
+        const size = (value) => (Number.isInteger(Number(value)) && Number(value) > 0 && Number(value) <= 20000 ? Number(value) : undefined);
+        const saved = await Gallery.create({
+          imageURL: video.url, category, device, mediaType: "video", storage: "r2", videoKey: video.videoKey,
+          width: size(req.body.width), height: size(req.body.height),
+        });
+        return res.json(toPublic(saved));
+      } catch (err) {
+        const failed = await media.destroyAssets(video.assets);
+        if (failed.length) console.error("Cleanup after failed upload did not finish:", failed);
+        throw err;
+      }
     }
 
-    // Images: private original plus a public watermarked preview
-    const { original, preview, assets } = await media.uploadImagePair(req.file.buffer);
+    // Images: the untouched original goes to the private bucket, the watermarked preview to the public one
+    const image = await media.uploadImage(req.file.path);
     try {
       const saved = await Gallery.create({
-        imageURL: preview.url,
-        category,
-        mediaType: "image",
-        // The preview keeps the same aspect ratio, so the original's size is fine for the layout
-        width:  original.width,
-        height: original.height,
-        originalPublicId: original.publicId,
-        originalFormat:   original.format,
-        previewPublicId:  preview.publicId,
-        originalProtected: true,
+        imageURL: image.previewUrl, category, device, mediaType: "image", storage: "r2",
+        // The preview has the same shape as the original, so the original's size is fine for the layout
+        width: image.width, height: image.height,
+        originalKey: image.originalKey, previewKey: image.previewKey, originalProtected: true,
       });
       res.json(toPublic(saved));
     } catch (err) {
-      // The files are already in Cloudinary, so remove them or they would be left behind with no artwork
-      const failed = await media.destroyAssets(assets);
+      // The files are already in R2, so remove them or they would be left behind with no artwork
+      const failed = await media.destroyAssets(image.assets);
       if (failed.length) console.error("Cleanup after failed upload did not finish:", failed);
       throw err;
     }
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) {
+    const { status, message } = describeUploadError(err);
+    res.status(status).json({ error: message });
+  } finally {
+    if (req.file) fs.promises.unlink(req.file.path).catch(() => {});
+  }
 });
 
 // Download links
@@ -333,14 +389,6 @@ app.post("/artverse/upload", requireAdmin, upload.single("image"), async (req, r
 
 const REDOWNLOAD_DAYS = 30;
 
-// The link to give back for an artwork. Protected images get a signed, expiring link. Videos and
-// artworks that were not migrated yet still have a public file, so that is used.
-const linkFor = (artwork) => {
-  if (artwork.originalProtected && artwork.originalPublicId)
-    return media.signedDownloadUrl({ publicId: artwork.originalPublicId, format: artwork.originalFormat });
-  return { url: artwork.imageURL, expiresAt: null };
-};
-
 app.post("/artverse/download/:id", async (req, res) => {
   const { id } = req.params;
   if (!isValidId(id)) return res.status(400).json({ error: "Invalid artwork id" });
@@ -348,16 +396,16 @@ app.post("/artverse/download/:id", async (req, res) => {
     return res.status(429).json({ error: "Too many download requests. Please wait a few minutes." });
 
   try {
-    const artwork = await Gallery.findById(id).select("+originalPublicId +originalFormat");
+    const artwork = await Gallery.findById(id).select("+originalKey +originalPublicId +originalFormat");
     if (!artwork) return res.status(404).json({ error: "Artwork not found" });
 
     const isVideo = artwork.mediaType === "video";
     const isPaid  = !isVideo && getPriceRupees(artwork.category) > 0;
 
     if (!isPaid) {
-      // Making the link does not call Cloudinary (it is signed here), so it cannot fail halfway
-      // and leave a download counted without a link.
-      const link = linkFor(artwork);
+      // The link is signed here without asking R2 anything, so it cannot fail halfway and leave a
+      // download counted without a link.
+      const link = await media.downloadLink(artwork);
       const day = istDay();
       let counted = true;
       try {
@@ -386,7 +434,7 @@ app.post("/artverse/download/:id", async (req, res) => {
     if (Date.now() - paidAt.getTime() > REDOWNLOAD_DAYS * 24 * 60 * 60 * 1000)
       return res.status(403).json({ error: `Downloads are available for ${REDOWNLOAD_DAYS} days after payment` });
 
-    const link = linkFor(artwork);
+    const link = await media.downloadLink(artwork);
 
     // The first link for a payment is counted, later ones for the same payment are not.
     // The unique dedupeKey is what guarantees this, so even many requests at the same moment
@@ -415,8 +463,24 @@ app.get("/artverse/stats", async (req, res) => {
     const totalPosts     = await Gallery.countDocuments();
     const totalDownloads = await Download.countDocuments();
     const statsDoc       = await Stats.findOne();
-    res.json({ totalPosts, totalDownloads, instagramFollowers: statsDoc?.instagramFollowers || 0 });
+    res.json({ totalPosts, totalDownloads, instagramFollowers: statsDoc?.instagramFollowers || 0, totalViews: statsDoc?.totalViews || 0 });
   } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// Website views. The website calls this once every time a page is loaded or refreshed (see
+// artverse/src/utils/trackView.js). It is a separate POST route on purpose: health checks, the admin
+// pages and the other API calls never come here, so they are never counted. $inc is one atomic step in
+// the database, so many visitors at once cannot lose a count. Nothing is retried, a failed call is
+// simply not counted rather than risk counting twice.
+app.post("/artverse/views", async (req, res) => {
+  if (looksLikeBot(req.headers["user-agent"]) || tooManyViewRequests(req.ip)) return res.status(204).end();
+  try {
+    await Stats.updateOne({}, { $inc: { totalViews: 1 } }, { upsert: true });
+    res.status(204).end();
+  } catch (err) {
+    console.error("Could not count a view:", err.message);
+    res.status(204).end();
+  }
 });
 
 app.patch("/artverse/stats/followers", requireAdmin, async (req, res) => {
@@ -646,17 +710,22 @@ app.get("/artverse/admin/artwork-stats/:id", requireAdmin, async (req, res) => {
 // Admin: edit category / delete artwork
 app.patch("/artverse/admin/gallery/:id", requireAdmin, async (req, res) => {
   const { id } = req.params;
-  const { category } = req.body || {};
+  const { category, device } = req.body || {};
   if (!isValidId(id)) return res.status(400).json({ error: "Invalid artwork id" });
-  if (!CATEGORIES.includes(category)) return res.status(400).json({ error: "Invalid category" });
+  if (category === undefined && device === undefined) return res.status(400).json({ error: "Nothing to change" });
+  if (device !== undefined && !DEVICES.includes(device)) return res.status(400).json({ error: "Invalid device" });
   try {
     const artwork = await Gallery.findById(id);
     if (!artwork) return res.status(404).json({ error: "Artwork not found" });
 
-    const ruleError = mediaCategoryError(artwork.mediaType === "video", category);
-    if (ruleError) return res.status(400).json({ error: ruleError });
-
-    artwork.category = category;
+    // An artwork can always keep the category it already has (this matters for the older "Epic")
+    if (category !== undefined && category !== artwork.category) {
+      if (!CATEGORIES.includes(category)) return res.status(400).json({ error: "Invalid category" });
+      const ruleError = mediaCategoryError(artwork.mediaType === "video", category);
+      if (ruleError) return res.status(400).json({ error: ruleError });
+      artwork.category = category;
+    }
+    if (device !== undefined) artwork.device = device;
     await artwork.save();
     res.json(toPublic(artwork));
   } catch (err) { res.status(500).json({ error: err.message }); }
@@ -667,16 +736,19 @@ app.delete("/artverse/admin/gallery/:id", requireAdmin, async (req, res) => {
   const { id } = req.params;
   if (!isValidId(id)) return res.status(400).json({ error: "Invalid artwork id" });
   try {
-    // The Cloudinary ids are hidden by default, so they are asked for here on purpose
-    const artwork = await Gallery.findById(id).select("+originalPublicId +previewPublicId +legacyPublicId");
+    // The storage keys are hidden by default, so they are asked for here on purpose
+    const artwork = await Gallery.findById(id).select("+originalKey +previewKey +videoKey");
     if (!artwork) return res.status(404).json({ error: "Artwork not found" });
     await artwork.deleteOne();
 
     // Not awaited on purpose. The artwork is already gone from the database, so a failed cleanup
     // should not make the admin's delete look like it failed. Failures are logged instead.
     media.destroyAssets(assetsToDestroy(artwork)).then((failed) => {
-      if (failed.length) console.error("Cloudinary cleanup did not finish:", failed);
+      if (failed.length) console.error("R2 cleanup did not finish:", failed);
     });
+    // Artworks from before R2 have no files in R2. Their files stay in Cloudinary on purpose, nothing
+    // of theirs is deleted, so delete them from the Cloudinary dashboard if they are not wanted.
+    if (artwork.storage !== "r2") console.warn(`Artwork ${id} was stored in Cloudinary. Its files were left there.`);
     res.json({ deleted: true, id });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
@@ -684,3 +756,7 @@ app.delete("/artverse/admin/gallery/:id", requireAdmin, async (req, res) => {
 // Start server
 // The server is exported only so the tests can shut it down
 export const server = app.listen(process.env.PORT || 8080, () => console.log("Server running"));
+
+// Node gives a request 5 minutes to arrive completely. A 100 MB video from a slow connection can take
+// longer than that, so the limit is raised to 15 minutes.
+server.requestTimeout = 15 * 60 * 1000;

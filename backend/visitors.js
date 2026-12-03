@@ -16,27 +16,38 @@ export const visitorKeyFor = (req) =>
 export const istDay = (date = new Date()) =>
   new Date(date.getTime() + 330 * 60 * 1000).toISOString().slice(0, 10);
 
-// Simple in memory limit on link requests per IP. It only stops scripts hammering the route.
-// A whole college sharing one IP should never hit it.
-const LINK_LIMIT = { max: 60, windowMs: 10 * 60 * 1000 };
-const linkHits = new Map();
-
-export const tooManyLinkRequests = (ip) => {
-  const now = Date.now();
-  const rec = linkHits.get(ip);
-  if (!rec || now - rec.first > LINK_LIMIT.windowMs) {
-    linkHits.set(ip, { count: 1, first: now });
-    return false;
-  }
-  rec.count += 1;
-  return rec.count > LINK_LIMIT.max;
+// Simple in memory limits per IP. They only stop scripts hammering a route. A whole college sharing
+// one IP should never hit them. They reset when the server restarts.
+const makeLimiter = ({ max, windowMs }) => {
+  const hits = new Map();
+  const tooMany = (ip) => {
+    const now = Date.now();
+    const rec = hits.get(ip);
+    if (!rec || now - rec.first > windowMs) {
+      hits.set(ip, { count: 1, first: now });
+      return false;
+    }
+    rec.count += 1;
+    return rec.count > max;
+  };
+  // Forget old IPs so the map does not grow forever. unref() lets the program exit normally.
+  setInterval(() => {
+    const now = Date.now();
+    for (const [ip, rec] of hits) if (now - rec.first > windowMs) hits.delete(ip);
+  }, windowMs).unref();
+  return { tooMany, clear: () => hits.clear() };
 };
 
-// Forget old IPs so the map does not grow forever. unref() lets the program exit normally.
-setInterval(() => {
-  const now = Date.now();
-  for (const [ip, rec] of linkHits) if (now - rec.first > LINK_LIMIT.windowMs) linkHits.delete(ip);
-}, LINK_LIMIT.windowMs).unref();
+const linkLimiter = makeLimiter({ max: 60, windowMs: 10 * 60 * 1000 });  // download links
+const viewLimiter = makeLimiter({ max: 120, windowMs: 60 * 1000 });      // website views
+
+export const tooManyLinkRequests = (ip) => linkLimiter.tooMany(ip);
+export const tooManyViewRequests = (ip) => viewLimiter.tooMany(ip);
+
+// Robots, uptime monitors and health checks are not visitors. A request with no browser name at all is
+// not a visitor either.
+export const looksLikeBot = (userAgent) =>
+  !userAgent || /bot|crawl|spider|slurp|monitor|uptime|health|pingdom|render\/|curl|wget|python-requests|headlesschrome/i.test(userAgent);
 
 // Only for the tests
-export const resetLinkLimit = () => linkHits.clear();
+export const resetLinkLimit = () => { linkLimiter.clear(); viewLimiter.clear(); };

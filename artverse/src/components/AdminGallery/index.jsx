@@ -7,12 +7,17 @@ import Pagination from '../Pagination';
 import { ITEMS_PER_PAGE } from '../../data/artworks';
 
 const AdminGallery = () => {
+  const [device, setDevice] = useState('Mobile');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [currentPage, setCurrentPage] = useState(1);
   const [totalArtworks, setTotalArtworks] = useState(0);
 
   const handleCategoryChange = useCallback((cat) => {
     setSelectedCategory(cat);
+    setCurrentPage(1);
+  }, []);
+  const handleDeviceChange = useCallback((d) => {
+    setDevice(d);
     setCurrentPage(1);
   }, []);
 
@@ -24,9 +29,15 @@ const AdminGallery = () => {
 
   return (
     <div>
-      <FilterBar selectedCategory={selectedCategory} onCategoryChange={handleCategoryChange} />
+      <FilterBar
+        device={device}
+        onDeviceChange={handleDeviceChange}
+        selectedCategory={selectedCategory}
+        onCategoryChange={handleCategoryChange}
+      />
       <Gallery
         adminMode
+        device={device}
         selectedCategory={selectedCategory}
         currentPage={currentPage}
         onTotalChange={setTotalArtworks}

@@ -1,129 +1,89 @@
-// Everything that talks to Cloudinary lives in this file.
+// The storage layer the routes use: images and videos in Cloudflare R2.
 //
-// How images are stored:
-//   - the ORIGINAL is uploaded as type "authenticated", so Cloudinary will not serve it
-//     unless the link is signed by our server
-//   - a PREVIEW is uploaded as a normal public file. It is shrunk to about 1000px and has the
-//     ARTVERSE watermark baked in, so the site only ever shows the preview
-// Videos (Live Wallpapers) are not protected for now. They stay public like before.
+// How files are stored:
+//   - an image has a PRIVATE original (untouched, in the originals bucket) and a PUBLIC watermarked
+//     preview (in the public bucket). The site only ever shows the preview.
+//   - a video (Live Wallpapers) is one public file in the public bucket, as before.
+// Files are named with a random id, so an address cannot be guessed.
 //
-// The cloudinary.config() call is in index.js.
+// Older artworks that were uploaded to Cloudinary are left as they are. See legacyCloudinary.js.
 
-import { v2 as cloudinary } from "cloudinary";
+import crypto from "crypto";
+import path from "path";
+import * as r2 from "./r2.js";
+import { makePreview } from "./preview.js";
+import { legacyDownloadUrl } from "./legacyCloudinary.js";
 
-// All files go into this Cloudinary folder. The staging test sets MEDIA_FOLDER=artverse-test so
-// test files never mix with the real ones.
-const ROOT_FOLDER = process.env.MEDIA_FOLDER || "artverse";
-
-const WATERMARK_TEXT = "ARTVERSE";
-const PREVIEW_SIZE   = 1000;        // longest side of the preview in pixels
 export const DOWNLOAD_LINK_SECONDS = 300; // a download link works for 5 minutes
 
-// Watermark looks. Change WATERMARK_STYLE in .env to try another one: tiled, center or corner.
-const textLayer = (size, spacing) => ({
-  overlay: { font_family: "Arial", font_size: size, font_weight: "bold", letter_spacing: spacing, text: WATERMARK_TEXT },
-});
-
-const WATERMARK_STYLES = {
-  tiled:  [textLayer(34, 6),  { color: "white", opacity: 22, angle: -30 }, { flags: ["layer_apply", "tiled"] }],
-  center: [textLayer(90, 14), { color: "white", opacity: 30, angle: -30 }, { flags: "layer_apply", gravity: "center" }],
-  corner: [textLayer(40, 6),  { color: "white", opacity: 55 }, { flags: "layer_apply", gravity: "south_east", x: 24, y: 24 }],
+// The type of an image is what Sharp found in the file, the type the browser sent is not trusted
+const IMAGE_TYPES = {
+  jpeg: { mime: "image/jpeg", ext: "jpg" }, png: { mime: "image/png", ext: "png" }, webp: { mime: "image/webp", ext: "webp" },
+  gif: { mime: "image/gif", ext: "gif" }, avif: { mime: "image/avif", ext: "avif" }, tiff: { mime: "image/tiff", ext: "tiff" },
 };
+const CACHE_FOREVER = "public, max-age=31536000, immutable"; // the file name is random and never reused
 
-// "limit" only shrinks big images, it never makes a small one bigger, and keeps the aspect ratio.
-// This is an incoming transformation, so Cloudinary stores the shrunk and watermarked file itself.
-export const previewTransformation = (style = process.env.WATERMARK_STYLE || "tiled") => [
-  { width: PREVIEW_SIZE, height: PREVIEW_SIZE, crop: "limit", quality: "auto" },
-  ...(WATERMARK_STYLES[style] || WATERMARK_STYLES.tiled),
-];
-
-const uploadBuffer = (buffer, options) =>
-  new Promise((resolve, reject) => {
-    const stream = cloudinary.uploader.upload_stream(options, (error, result) => {
-      if (error) reject(error); else resolve(result);
-    });
-    stream.end(buffer);
-  });
-
-// Cloudinary needs the public id to delete a file, and for old artworks we only stored the URL.
-// "https://res.cloudinary.com/x/image/upload/v123/artverse/abc.jpg" gives "artverse/abc"
-export const publicIdFromUrl = (url) => {
-  const m = String(url).match(/\/upload\/(?:v\d+\/)?(.+?)\.[a-zA-Z0-9]+$/);
-  return m ? decodeURIComponent(m[1]) : null;
-};
-
-// Every Cloudinary file that belongs to one artwork, so a delete can remove all of them.
+// Everything in R2 that belongs to one artwork, so a delete can remove all of it.
+// Artworks from before the move to R2 have nothing in R2, they are not touched.
 export const assetsToDestroy = (artwork) => {
   const list = [];
-  if (artwork.previewPublicId)  list.push({ publicId: artwork.previewPublicId,  resourceType: "image", type: "upload" });
-  if (artwork.originalPublicId) list.push({ publicId: artwork.originalPublicId, resourceType: "image", type: "authenticated" });
-  // The old public copy is kept until the migration is finalized
-  if (artwork.legacyPublicId)   list.push({ publicId: artwork.legacyPublicId,   resourceType: "image", type: "upload" });
-  // Videos and artworks that were never migrated only have the public file the URL points to
-  if (!artwork.previewPublicId && !artwork.originalPublicId) {
-    const publicId = publicIdFromUrl(artwork.imageURL);
-    if (publicId) list.push({ publicId, resourceType: artwork.mediaType === "video" ? "video" : "image", type: "upload" });
-  }
+  if (artwork.previewKey)  list.push({ bucket: r2.publicBucket(),    key: artwork.previewKey });
+  if (artwork.originalKey) list.push({ bucket: r2.originalsBucket(), key: artwork.originalKey });
+  if (artwork.videoKey)    list.push({ bucket: r2.publicBucket(),    key: artwork.videoKey });
   return list;
 };
 
-// Deletes the files and never throws. It returns the ones that could not be deleted, so the
-// caller can log them. "not found" counts as deleted because that is what we wanted.
-const destroyAssets = async (assets) => {
-  const results = await Promise.allSettled(
-    assets.map((a) =>
-      cloudinary.uploader.destroy(a.publicId, { resource_type: a.resourceType, type: a.type, invalidate: true })
-    )
-  );
-  const failed = [];
-  results.forEach((r, i) => {
-    const ok = r.status === "fulfilled" && ["ok", "not found"].includes(r.value?.result);
-    if (!ok) failed.push({ ...assets[i], reason: r.reason?.message || r.value?.result });
-  });
-  return failed;
-};
+// Deletes the files and never throws. Returns the ones that could not be deleted.
+const destroyAssets = (assets) => (assets.length ? r2.deleteObjects(assets) : Promise.resolve([]));
 
-// Uploads the private original and the public preview. If the second upload fails, the first one
-// is removed again, so a failed upload never leaves a stray original behind.
-const uploadImagePair = async (buffer) => {
-  const original = await uploadBuffer(buffer, {
-    folder: `${ROOT_FOLDER}/originals`, resource_type: "image", type: "authenticated",
-  });
-  const originalAsset = { publicId: original.public_id, resourceType: "image", type: "authenticated" };
-
-  let preview;
+// Stores an image: the preview is made first (a broken or unreadable image fails here, before anything
+// is uploaded), then the original goes to the private bucket, then the preview to the public one.
+// If a step fails, what was already uploaded is removed again, so nothing is left behind.
+const uploadImage = async (filePath) => {
+  const preview = await makePreview(filePath);
+  const type = IMAGE_TYPES[preview.format];
+  const id = crypto.randomUUID();
+  const originalKey = `originals/${id}.${type.ext}`;
+  const previewKey  = `previews/${id}.webp`;
+  const uploaded = [];
   try {
-    preview = await uploadBuffer(buffer, {
-      folder: `${ROOT_FOLDER}/previews`, resource_type: "image", transformation: previewTransformation(),
-    });
+    await r2.putFile({ bucket: r2.originalsBucket(), key: originalKey, filePath, contentType: type.mime });
+    uploaded.push({ bucket: r2.originalsBucket(), key: originalKey });
+    await r2.putBuffer({ bucket: r2.publicBucket(), key: previewKey, body: preview.buffer, contentType: "image/webp", cacheControl: CACHE_FOREVER });
+    uploaded.push({ bucket: r2.publicBucket(), key: previewKey });
   } catch (err) {
-    await destroyAssets([originalAsset]);
+    await destroyAssets(uploaded);
     throw err;
   }
-  const previewAsset = { publicId: preview.public_id, resourceType: "image", type: "upload" };
-
   return {
-    original: { publicId: original.public_id, format: original.format, width: original.width, height: original.height },
-    preview:  { publicId: preview.public_id, url: preview.secure_url, width: preview.width, height: preview.height },
-    assets:   [originalAsset, previewAsset],
+    originalKey, previewKey,
+    previewUrl: r2.publicUrl(previewKey),
+    // The size of the original, the preview has the same shape
+    width: preview.originalWidth, height: preview.originalHeight,
+    assets: uploaded,
   };
 };
 
-// Videos keep the old behaviour: one public file.
-const uploadVideo = (buffer) => uploadBuffer(buffer, { folder: ROOT_FOLDER, resource_type: "video" });
+// Stores a video as one public file, streamed from disk
+const uploadVideo = async (filePath) => {
+  const videoKey = `videos/${crypto.randomUUID()}.mp4`;
+  await r2.putFile({ bucket: r2.publicBucket(), key: videoKey, filePath, contentType: "video/mp4" });
+  return { videoKey, url: r2.publicUrl(videoKey), assets: [{ bucket: r2.publicBucket(), key: videoKey }] };
+};
 
-// A link to the private original that stops working after a few minutes. It is signed with our
-// API secret on this server, so no request to Cloudinary is needed to make it.
-const signedDownloadUrl = ({ publicId, format, seconds = DOWNLOAD_LINK_SECONDS }) => {
-  const expiresAt = Math.floor(Date.now() / 1000) + seconds;
-  const url = cloudinary.utils.private_download_url(publicId, format, {
-    resource_type: "image",
-    type: "authenticated",
-    attachment: true,
-    expires_at: expiresAt,
-  });
-  return { url, expiresAt };
+// The link to give a visitor for an artwork, after the route has decided they may have it:
+//   - R2 image: a signed link to the private original, valid for 5 minutes
+//   - video, or an older artwork with a public file: that public address
+//   - older image whose original is private in Cloudinary: a signed Cloudinary link
+const downloadLink = async (artwork, seconds = DOWNLOAD_LINK_SECONDS) => {
+  if (artwork.originalKey) {
+    const ext = path.extname(artwork.originalKey);
+    return r2.signedGetUrl({ bucket: r2.originalsBucket(), key: artwork.originalKey, filename: `artverse-${artwork._id}${ext}`, seconds });
+  }
+  if (artwork.originalProtected && artwork.originalPublicId)
+    return legacyDownloadUrl({ publicId: artwork.originalPublicId, format: artwork.originalFormat, seconds });
+  return { url: artwork.imageURL, expiresAt: null };
 };
 
 // Kept as one plain object so the tests can swap the functions for fakes.
-export const media = { uploadImagePair, uploadVideo, signedDownloadUrl, destroyAssets };
+export const media = { uploadImage, uploadVideo, downloadLink, destroyAssets };

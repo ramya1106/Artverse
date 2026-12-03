@@ -2,7 +2,7 @@
 //
 // Visitors see the category and a download button. Free artworks download straight away,
 // paid ones open Razorpay checkout first and download only after the backend verifies the payment.
-// With adminMode it shows purchase and download counts, a category editor and a delete button instead.
+// With adminMode it shows purchase and download counts, a category and device editor and a delete button instead.
 
 import { useEffect, useState, useCallback } from 'react';
 import { createPortal } from 'react-dom';
@@ -12,7 +12,7 @@ import {
   verifyRazorpayPayment,
   fetchPricing,
   fetchArtworkStats,
-  updateArtworkCategory,
+  updateArtwork,
   deleteArtwork,
 } from '../../api';
 import {
@@ -34,15 +34,15 @@ import {
   ConfirmOverlay,
   ConfirmBox,
 } from './styledComponents';
-import { FILTER_CATEGORIES } from '../../data/artworks';
+import { DEVICES, FILTER_CATEGORIES } from '../../data/artworks';
 import { getSavedPayment, savePayment, forgetPayment } from '../../utils/purchases';
 
 // Used only until the real prices arrive from the backend (PRICE_MAP in backend/index.js).
 // The backend is the source of truth, change prices there.
 const PRICE_MAP = {
   'Epic':           0,
-  'Top':            1,
-  'Premium':        0,
+  'Top':            0,
+  'Premium':        1,
   'Live Wallpapers': 0,
 };
 
@@ -141,6 +141,7 @@ const PreviewModal = ({ artwork, onClose, adminMode = false, onCategoryChange, o
   const [stats,        setStats]        = useState(null); // { totalPurchases, totalDownloads }
   const [statsError,   setStatsError]   = useState(false);
   const [newCategory,  setNewCategory]  = useState(artwork.category);
+  const [newDevice,    setNewDevice]    = useState(artwork.device);
   const [savingCat,    setSavingCat]    = useState(false);
   const [catSaved,     setCatSaved]     = useState(false);
   const [confirmOpen,  setConfirmOpen]  = useState(false);
@@ -164,6 +165,7 @@ const PreviewModal = ({ artwork, onClose, adminMode = false, onCategoryChange, o
   }, [adminMode, artwork._id]);
 
   useEffect(() => { setNewCategory(artwork.category); }, [artwork.category]);
+  useEffect(() => { setNewDevice(artwork.device); }, [artwork.device]);
 
   const price   = pricing[artwork?.category] ?? 0;
   const isPaid  = price > 0;
@@ -274,13 +276,20 @@ const PreviewModal = ({ artwork, onClose, adminMode = false, onCategoryChange, o
   const adminCategories = FILTER_CATEGORIES.filter((c) =>
     c !== 'All' && (isVideo ? c === 'Live Wallpapers' : c !== 'Live Wallpapers')
   );
+  // An older artwork can have a category that is not offered any more (Epic). It stays in the list so it is not lost.
+  if (!adminCategories.includes(artwork.category)) adminCategories.unshift(artwork.category);
+  const changed = newCategory !== artwork.category || newDevice !== artwork.device;
 
   const handleSaveCategory = async () => {
     setSavingCat(true);
     setAdminError(null);
     setCatSaved(false);
     try {
-      const updated = await updateArtworkCategory(artwork._id, newCategory);
+      // Only what was changed is sent
+      const changes = {};
+      if (newCategory !== artwork.category) changes.category = newCategory;
+      if (newDevice !== artwork.device) changes.device = newDevice;
+      const updated = await updateArtwork(artwork._id, changes);
       if (onCategoryChange) onCategoryChange(updated);
       setCatSaved(true);
       setTimeout(() => setCatSaved(false), 2500);
@@ -353,6 +362,15 @@ const PreviewModal = ({ artwork, onClose, adminMode = false, onCategoryChange, o
 
             <ModalFooter>
               <AdminControls>
+                <label htmlFor="admin-device">Device</label>
+                <CategorySelect
+                  id="admin-device"
+                  value={newDevice}
+                  onChange={(e) => { setNewDevice(e.target.value); setCatSaved(false); }}
+                  disabled={savingCat}
+                >
+                  {DEVICES.map((d) => <option key={d} value={d}>{d}</option>)}
+                </CategorySelect>
                 <label htmlFor="admin-category">Edit Category</label>
                 <CategorySelect
                   id="admin-category"
@@ -364,7 +382,7 @@ const PreviewModal = ({ artwork, onClose, adminMode = false, onCategoryChange, o
                 </CategorySelect>
                 <AdminBtn
                   onClick={handleSaveCategory}
-                  disabled={savingCat || newCategory === artwork.category}
+                  disabled={savingCat || !changed}
                 >
                   {savingCat ? <><BtnSpinner /> Saving…</> : catSaved ? '✓ Saved' : 'Save'}
                 </AdminBtn>

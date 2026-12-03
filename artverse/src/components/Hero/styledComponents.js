@@ -1,8 +1,9 @@
 import styled, { keyframes } from 'styled-components';
 
+// translate3d lets the browser move the column on the graphics card, which keeps a slow movement smooth
 const scrollUp = keyframes`
-  0%   { transform: translateY(0); }
-  100% { transform: translateY(-50%); }
+  0%   { transform: translate3d(0, 0, 0); }
+  100% { transform: translate3d(0, -50%, 0); }
 `;
 
 export const HeroSection = styled.section`
@@ -163,8 +164,14 @@ export const ScrollColumn = styled.div`
   flex-direction: column;
   gap: 8px;
   will-change: transform;
+  backface-visibility: hidden;
   animation: ${scrollUp} ${({ $duration }) => $duration}s linear infinite;
   margin-top: ${({ $offset }) => $offset}px;
+
+  /* People who ask their device for less motion get a still hero */
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
 `;
 
 export const ScrollImageWrapper = styled.div`

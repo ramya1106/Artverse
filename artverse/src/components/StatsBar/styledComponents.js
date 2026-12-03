@@ -36,12 +36,15 @@ export const StatsTitle = styled.h2`
   line-height: 1.15;
 `;
 
+// Four statistics in one row on desktop. On a phone they are a 2 x 2 grid, so all four show
+// without any sideways scrolling.
 export const StatsInner = styled.div`
   display: flex;
-  overflow-x: auto;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-  &::-webkit-scrollbar { display: none; }
+
+  @media (max-width: ${({ theme }) => theme.breakpoints.md}) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 `;
 
 export const StatItem = styled.div`
@@ -55,6 +58,13 @@ export const StatItem = styled.div`
   border-right: 1px solid ${({ theme }) => theme.colors.border};
   text-align: center;
   &:last-child { border-right: none; }
+
+  @media (max-width: ${({ theme }) => theme.breakpoints.md}) {
+    min-width: 0;
+    padding: 1.8rem 0.75rem;
+    &:nth-child(even) { border-right: none; }
+    &:nth-child(-n+2) { border-bottom: 1px solid ${({ theme }) => theme.colors.border}; }
+  }
 `;
 
 export const StatValue = styled.div`
@@ -72,4 +82,9 @@ export const StatLabel = styled.div`
   text-transform: uppercase;
   color: ${({ theme }) => theme.colors.textMuted};
   margin-top: 0.5rem;
+
+  @media (max-width: ${({ theme }) => theme.breakpoints.md}) {
+    letter-spacing: 0.2em;
+    overflow-wrap: anywhere;
+  }
 `;
