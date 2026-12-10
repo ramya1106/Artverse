@@ -4,7 +4,7 @@ import { useState, useCallback, useEffect } from 'react';
 import FilterBar from '../FilterBar';
 import Gallery from '../Gallery';
 import Pagination from '../Pagination';
-import { ITEMS_PER_PAGE } from '../../data/artworks';
+import { ITEMS_PER_PAGE, SUBCATEGORIES } from '../../data/artworks';
 
 const AdminGallery = () => {
   const [device, setDevice] = useState('Mobile');
@@ -18,6 +18,7 @@ const AdminGallery = () => {
   }, []);
   const handleDeviceChange = useCallback((d) => {
     setDevice(d);
+    setSelectedCategory((cat) => (SUBCATEGORIES[d].includes(cat) ? cat : 'All'));
     setCurrentPage(1);
   }, []);
 

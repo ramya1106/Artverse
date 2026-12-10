@@ -284,3 +284,33 @@ export const ConfirmBox = styled.div`
   p  { font-size: 0.68rem; line-height: 1.6; color: ${({ theme }) => theme.colors.textMuted}; margin-bottom: 16px; }
   div { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
 `;
+
+// The buttons on the right of the footer. For a Premium artwork there are two: pay for the original, or
+// take the watermarked copy for free.
+export const ModalActions = styled.div`
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+
+  @media (max-width: 480px) {
+    align-items: stretch;
+    width: 100%;
+    button { justify-content: center; }
+  }
+`;
+
+// A quiet text button under the main one
+export const WatermarkLink = styled.button`
+  font-size: 0.62rem;
+  letter-spacing: 0.08em;
+  color: ${({ theme }) => theme.colors.textMuted};
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  padding: 2px 0;
+  text-align: right;
+  transition: color 0.15s;
+
+  &:hover:not(:disabled) { color: ${({ theme }) => theme.colors.text}; }
+  &:disabled { opacity: 0.6; cursor: wait; text-decoration: none; }
+`;

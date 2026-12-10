@@ -6,6 +6,7 @@ export const StatsSection = styled.div`
   background: ${({ theme }) => theme.colors.surface};
   position: relative;
   z-index: 1;
+  
 `;
 
 export const StatsHeadingRow = styled.div`
@@ -14,7 +15,7 @@ export const StatsHeadingRow = styled.div`
   border-bottom: 1px solid ${({ theme }) => theme.colors.border};
 
   @media (max-width: ${({ theme }) => theme.breakpoints.md}) {
-    padding: 3rem 1.5rem 2rem;
+    padding: 1rem 1.5rem 2rem;
   }
 `;
 

@@ -4,7 +4,7 @@ export const DropsSection = styled.section`
   padding: 5rem 1.5rem;
 
   @media (max-width: ${({ theme }) => theme.breakpoints.md}) {
-    padding: 3rem 1rem;
+    padding: 5rem 1rem 4rem 1rem;
   }
 `;
 

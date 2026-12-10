@@ -245,3 +245,19 @@ export const ResetButton = styled.button`
   transition: border-color 0.2s ease;
   &:hover { border-bottom-color: ${({ theme }) => theme.colors.redDim}; }
 `;
+
+// Same look as Select, for a line of text
+export const TextInput = styled.input`
+  background: ${({ theme }) => theme.colors.surface2};
+  border: 1px solid ${({ theme }) => theme.colors.border};
+  color: ${({ theme }) => theme.colors.text};
+  font-family: ${({ theme }) => theme.fonts.mono};
+  font-size: 0.78rem;
+  padding: 0.9rem 1rem;
+  border-radius: 1px;
+  outline: none;
+  transition: border-color 0.2s ease;
+
+  &::placeholder { color: ${({ theme }) => theme.colors.textDim}; }
+  &:focus { border-color: ${({ theme }) => theme.colors.textMuted}; }
+`;

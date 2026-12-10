@@ -12,8 +12,6 @@
 //
 // What it never does: drop a collection or an index, touch the stats (follower count and views), the
 // admin login (that is in .env) or the Razorpay code and keys. It only uses deleteOne and deleteMany.
-// It also never deletes anything in Cloudinary. Artworks from before the move to R2 are removed from
-// the database, but their files stay in Cloudinary, delete those in the Cloudinary dashboard.
 //
 // Safety rules built in:
 //   - it refuses to run unless RAZORPAY_KEY_ID is a rzp_test_ key, so it can never wipe a live shop
@@ -37,6 +35,7 @@ const keyOf = (a) => `${a.bucket}:${a.key}`;
 const listAllR2 = async () => [
   ...(await r2.listKeys(r2.originalsBucket(), "originals/")).map((key) => ({ bucket: r2.originalsBucket(), key })),
   ...(await r2.listKeys(r2.publicBucket(), "previews/")).map((key) => ({ bucket: r2.publicBucket(), key })),
+  ...(await r2.listKeys(r2.publicBucket(), "downloads/")).map((key) => ({ bucket: r2.publicBucket(), key })),
   ...(await r2.listKeys(r2.publicBucket(), "videos/")).map((key) => ({ bucket: r2.publicBucket(), key })),
 ];
 const REVENUE_STATUSES = ["paid", "partially_refunded", "refunded"];
@@ -73,13 +72,13 @@ export const runReset = async (args, ctx) => {
   }
 
   ctx.log(`Database: ${ctx.dbName}    R2: ${ctx.bucketNames}    Razorpay: test keys`);
-  ctx.log(`Artworks:           ${docs.length}  (${artworkAssets.length} files in R2${olderArtworks ? `, and ${olderArtworks} older artwork(s) still in Cloudinary whose files are NOT deleted` : ""})`);
+  ctx.log(`Artworks:           ${docs.length}  (${artworkAssets.length} files in R2${olderArtworks ? `, and ${olderArtworks} artwork(s) with no files in R2` : ""})`);
   ctx.log(`Download records:   ${downloads}  (deleted together with their artworks)`);
   ctx.log(`Payment records:    ${payments.length} ${payments.length ? JSON.stringify(byStatus) : ""}  (test revenue so far: Rs ${(paidPaise / 100).toFixed(2)})  ${withPayments ? "-> WILL be deleted" : "-> kept (add --include-payments to delete)"}`);
   ctx.log(`Other files in the R2 buckets: ${listingFailed ? "unknown" : orphans.length}  ${withOrphans ? "-> WILL be deleted" : "-> kept (add --include-orphans to delete)"}`);
   for (const d of docs.slice(0, 10)) ctx.log(`   ${d._id}  ${d.category}  ${d.mediaType || "image"}`);
   if (docs.length > 10) ctx.log(`   ... and ${docs.length - 10} more`);
-  ctx.log("Never touched: collections, indexes, stats (followers and views), admin login, Razorpay code and keys, anything in Cloudinary.");
+  ctx.log("Never touched: collections, indexes, stats (followers and views), admin login, Razorpay code and keys.");
 
   if (!apply) {
     ctx.log("\nDry run, nothing was changed. To delete, run again with: --apply --confirm-database " + ctx.dbName);
@@ -96,7 +95,7 @@ export const runReset = async (args, ctx) => {
   const summary = { artworksDeleted: 0, artworksKept: 0, orphansDeleted: 0, orphansFailed: 0 };
   for (const doc of docs) {
     const assets = assetsToDestroy(doc);
-    if (!assets.length) ctx.log(`note ${doc._id}: no file in R2 (an older artwork), only the record is deleted${doc.storage !== "r2" ? ", its files stay in Cloudinary" : ""}`);
+    if (!assets.length) ctx.log(`note ${doc._id}: no file in R2, only the record is deleted`);
     const failed = assets.length ? await ctx.media.destroyAssets(assets) : [];
     if (failed.length) {
       summary.artworksKept++;

@@ -8,6 +8,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import {
   requestDownloadLink,
+  recordArtworkView,
   createRazorpayOrder,
   verifyRazorpayPayment,
   fetchPricing,
@@ -33,6 +34,8 @@ import {
   AdminBtn,
   ConfirmOverlay,
   ConfirmBox,
+  ModalActions,
+  WatermarkLink,
 } from './styledComponents';
 import { DEVICES, FILTER_CATEGORIES } from '../../data/artworks';
 import { getSavedPayment, savePayment, forgetPayment } from '../../utils/purchases';
@@ -67,6 +70,13 @@ const loadRazorpayScript = () =>
     script.onerror = () => resolve(false);
     document.body.appendChild(script);
   });
+
+// When each artwork was last reported as opened in this tab. The server only counts a visitor once per
+// 10 minutes anyway, this just stops React (which runs effects twice in development) and quick re-opens
+// from asking again. It is set BEFORE the request, so nothing can send two. After 10 minutes the same
+// artwork is reported again, so a second person on a shared computer can be counted. Never retried.
+const VIEW_REPORT_GAP_MS = 10 * 60 * 1000;
+const reportedViews = new Map();
 
 // Close on the Escape key
 const useEscapeKey = (onClose) => {
@@ -128,10 +138,13 @@ const saveFile = async (url, baseName, isVideo) => {
   URL.revokeObjectURL(blobUrl);
 };
 
-const PreviewModal = ({ artwork, onClose, adminMode = false, onCategoryChange, onDeleted }) => {
+// onStatsChange({ views }) or ({ downloads }) is called with the numbers the server answered, so the card
+// behind the modal can show them. They are never worked out here.
+const PreviewModal = ({ artwork, onClose, adminMode = false, onCategoryChange, onDeleted, onStatsChange }) => {
   const [downloading, setDownloading] = useState(false);
   const [error,       setError]       = useState(null);
   const [downloaded,  setDownloaded]  = useState(false);
+  const [wmSaved,      setWmSaved]      = useState(false); // the free watermarked copy was saved
   // Set when this browser paid for the artwork earlier. Only a hint, the backend checks it again.
   const [paymentId,   setPaymentId]   = useState(() => getSavedPayment(artwork._id));
 
@@ -151,6 +164,18 @@ const PreviewModal = ({ artwork, onClose, adminMode = false, onCategoryChange, o
   // Escape closes the confirm dialog first, then the modal
   useEscapeKey(confirmOpen && !deleting ? () => setConfirmOpen(false) : onClose);
   useLockScroll();
+
+  // Opening the big preview is one view. The admin's own views are not counted, the server also checks that.
+  useEffect(() => {
+    if (adminMode) return;
+    const last = reportedViews.get(artwork._id);
+    if (last !== undefined && Date.now() - last < VIEW_REPORT_GAP_MS) return;
+    reportedViews.set(artwork._id, Date.now());
+    recordArtworkView(artwork._id).then((result) => {
+      if (result && typeof result.views === 'number' && onStatsChange) onStatsChange({ views: result.views });
+    });
+    // onStatsChange is left out on purpose, only opening an artwork may report a view
+  }, [adminMode, artwork._id]);
 
   // Load the counts fresh every time the admin opens an artwork
   useEffect(() => {
@@ -177,10 +202,27 @@ const PreviewModal = ({ artwork, onClose, adminMode = false, onCategoryChange, o
   // Asks the backend for a fresh download link and saves the file. The backend decides if this
   // download is allowed and counts it. For paid artwork it checks its own payment record.
   const performDownload = useCallback(async (paymentIdToUse) => {
-    const { url } = await requestDownloadLink(artwork._id, paymentIdToUse);
+    const { url, downloads } = await requestDownloadLink(artwork._id, paymentIdToUse);
+    if (typeof downloads === 'number' && onStatsChange) onStatsChange({ downloads });
     await saveFile(url, `artverse-${artwork._id}`, isVideo);
     setDownloaded(true);
-  }, [artwork, isVideo]);
+  }, [artwork, isVideo, onStatsChange]);
+
+  // A Premium artwork without payment: the backend gives the full size copy WITH the watermark
+  const handleWatermarkedDownload = async () => {
+    setDownloading(true);
+    setError(null);
+    try {
+      const { url, downloads } = await requestDownloadLink(artwork._id);
+      if (typeof downloads === 'number' && onStatsChange) onStatsChange({ downloads });
+      await saveFile(url, `artverse-${artwork._id}-watermarked`, isVideo);
+      setWmSaved(true);
+    } catch (err) {
+      setError([429].includes(err.status) ? err.message : 'Download failed. Please try again.');
+    } finally {
+      setDownloading(false);
+    }
+  };
 
   // Free artworks, and paid ones this browser already paid for ("Download Again")
   const handleDownload = async () => {
@@ -272,10 +314,11 @@ const PreviewModal = ({ artwork, onClose, adminMode = false, onCategoryChange, o
   const needsPayment = isPaid && !paymentId;
 
   // Admin actions
-  // Videos can only be Live Wallpapers and images can't be, same rule as the backend
-  const adminCategories = FILTER_CATEGORIES.filter((c) =>
-    c !== 'All' && (isVideo ? c === 'Live Wallpapers' : c !== 'Live Wallpapers')
-  );
+  // Images can't be Live Wallpapers. A video keeps its category (free or Premium), because its public file is
+  // made for that category. To change it, upload the video again, same rule as the backend.
+  const adminCategories = isVideo
+    ? [artwork.category]
+    : FILTER_CATEGORIES.filter((c) => c !== 'All' && c !== 'Live Wallpapers');
   // An older artwork can have a category that is not offered any more (Epic). It stays in the list so it is not lost.
   if (!adminCategories.includes(artwork.category)) adminCategories.unshift(artwork.category);
   const changed = newCategory !== artwork.category || newDevice !== artwork.device;
@@ -422,6 +465,7 @@ const PreviewModal = ({ artwork, onClose, adminMode = false, onCategoryChange, o
             </p>
           )}
 
+          <ModalActions>
           {downloaded ? (
             <DownloadBtn as="span" disabled style={{ background: '#27ae60', opacity: 1, cursor: 'default' }}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ width: 14, height: 14 }}>
@@ -430,6 +474,7 @@ const PreviewModal = ({ artwork, onClose, adminMode = false, onCategoryChange, o
               Downloaded Successfully
             </DownloadBtn>
           ) : (
+            <>
             <DownloadBtn onClick={needsPayment ? handlePaidDownload : handleDownload} disabled={downloading}>
               {downloading ? (
                 <><BtnSpinner /> Processing…</>
@@ -451,7 +496,14 @@ const PreviewModal = ({ artwork, onClose, adminMode = false, onCategoryChange, o
                 </>
               )}
             </DownloadBtn>
+            {needsPayment && (
+              <WatermarkLink onClick={handleWatermarkedDownload} disabled={downloading}>
+                {wmSaved ? '✓ Watermarked copy saved' : 'Or download free with watermark'}
+              </WatermarkLink>
+            )}
+            </>
           )}
+          </ModalActions>
         </ModalFooter>
         )}
 

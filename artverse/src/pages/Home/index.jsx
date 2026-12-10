@@ -1,10 +1,11 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import Hero        from '../../components/Hero';
 import StatsBar    from '../../components/StatsBar';
 import LatestDrops from '../../components/LatestDrops';
 import FilterBar   from '../../components/FilterBar';
 import Gallery     from '../../components/Gallery';
 import Pagination  from '../../components/Pagination';
+import { ITEMS_PER_PAGE, SUBCATEGORIES } from '../../data/artworks';
 import {
   PageWrapper,
   Navbar, NavLogo, NavLinks, NavLink, NavCta,
@@ -64,16 +65,42 @@ const Home = () => {
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [currentPage,      setCurrentPage]      = useState(1);
   const [totalArtworks,    setTotalArtworks]    = useState(0);
+  // searchText is what is in the box. searchQuery is what the gallery searches for, it follows the text after
+  // a short pause so the server is not asked after every key.
+  const [searchText,  setSearchText]  = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const searchTimer = useRef(null);
 
-  // Changing the device or the category always goes back to page 1
+  // Changing the device, the category or the search always goes back to page 1
   const handleCategoryChange = useCallback((cat) => {
     setSelectedCategory(cat);
     setCurrentPage(1);
   }, []);
+  // The subcategory stays if the other device has it too, otherwise it goes back to All
   const handleDeviceChange = useCallback((d) => {
     setDevice(d);
+    setSelectedCategory((cat) => (SUBCATEGORIES[d].includes(cat) ? cat : 'All'));
     setCurrentPage(1);
   }, []);
+
+  const applySearch = useCallback((text) => {
+    clearTimeout(searchTimer.current);
+    setSearchQuery(text.trim()); // both are set together, so the gallery loads once
+    setCurrentPage(1);
+  }, []);
+  const handleSearchChange = useCallback((text) => {
+    setSearchText(text);
+    clearTimeout(searchTimer.current);
+    if (!text.trim()) applySearch(''); // clearing the box shows everything straight away
+    else searchTimer.current = setTimeout(() => applySearch(text), 350);
+  }, [applySearch]);
+  useEffect(() => () => clearTimeout(searchTimer.current), []);
+
+  // If the last page no longer exists (fewer artworks than before), go to the last one that does
+  useEffect(() => {
+    const lastPage = Math.max(1, Math.ceil(totalArtworks / ITEMS_PER_PAGE));
+    if (currentPage > lastPage) setCurrentPage(lastPage);
+  }, [totalArtworks, currentPage]);
 
   return (
     <PageWrapper>
@@ -117,12 +144,17 @@ const Home = () => {
           onDeviceChange={handleDeviceChange}
           selectedCategory={selectedCategory}
           onCategoryChange={handleCategoryChange}
+          searchValue={searchText}
+          onSearchChange={handleSearchChange}
+          onSearchSubmit={applySearch}
         />
         <Gallery
           device={device}
           selectedCategory={selectedCategory}
+          searchQuery={searchQuery}
           currentPage={currentPage}
           onTotalChange={setTotalArtworks}
+          onClearSearch={() => handleSearchChange('')}
         />
       </div>
 
@@ -189,7 +221,7 @@ const Home = () => {
                 <a href={TWITTER_URL} target="_blank" rel="noopener noreferrer">X / Twitter</a>
               </FooterLinkItem>
               <FooterLinkItem>
-                <a href="https://youtube.com" target="_blank" rel="noopener noreferrer">YouTube</a>
+                <a href="https://youtube.com/@artverseai-s5f?si=otVCvgd_5z5Orqkg" target="_blank" rel="noopener noreferrer">YouTube</a>
               </FooterLinkItem>
               <FooterLinkItem>
                 <a href={KOFI_URL} target="_blank" rel="noopener noreferrer">Support on Ko-fi ☕</a>
@@ -201,7 +233,7 @@ const Home = () => {
 
         <FooterBottom>
           <FooterCopy>© 2026 Artverse. All rights reserved.</FooterCopy>
-          <FooterLegal>Images are property of their respective creators.</FooterLegal>
+          <FooterLegal>Images are property of the creator.</FooterLegal>
         </FooterBottom>
       </PageFooter>
 

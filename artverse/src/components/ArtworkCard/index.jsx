@@ -2,7 +2,8 @@
 // Clicking it opens the preview modal, where the download and payment happens.
 // Pass onSelect to handle the click yourself (the admin gallery does this).
 
-import { useState } from 'react';
+import { useState, useEffect, useCallback } from 'react';
+import { formatCompact } from '../../utils/formatCount';
 import PreviewModal from '../PreviewModal';
 import {
   CardWrapper,
@@ -11,14 +12,27 @@ import {
   CardImagePlaceholder,
   CardOverlay,
   VideoPlayIndicator,
+  StatsOverlay,
+  StatItem,
 } from './styledComponents';
 
 // Stops right click on the media (a small deterrent only, it can't really prevent saving)
 const blockContext = (e) => e.preventDefault();
 
+const EyeIcon = () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z" /><circle cx="12" cy="12" r="3" />
+  </svg>
+);
+const DownloadIcon = () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M12 3v12" /><path d="M7 10l5 5 5-5" /><path d="M4 20h16" />
+  </svg>
+);
+
 // Holds the image or video. The padding-bottom trick reserves the right height before the
 // file loads, so the grid does not jump around.
-const CardFrame = ({ artwork, onClick }) => {
+const CardFrame = ({ artwork, stats, onClick }) => {
   const [loaded, setLoaded] = useState(false);
 
   const aspectPct = artwork.height && artwork.width
@@ -61,12 +75,24 @@ const CardFrame = ({ artwork, onClick }) => {
 
       {/* dark tint on hover, shows the card is clickable */}
       <CardOverlay />
+
+      <StatsOverlay title={`${stats.views.toLocaleString()} views · ${stats.downloads.toLocaleString()} downloads`}>
+        <StatItem aria-label={`${stats.views} views`}><EyeIcon />{formatCompact(stats.views)}</StatItem>
+        <StatItem aria-label={`${stats.downloads} downloads`}><DownloadIcon />{formatCompact(stats.downloads)}</StatItem>
+      </StatsOverlay>
     </div>
   );
 };
 
 const ArtworkCard = ({ artwork, onSelect }) => {
   const [modalOpen, setModalOpen] = useState(false);
+  // The numbers come from the server with the artwork. After a view or a download the server answers with
+  // the new number and it is shown here, so the card does not have to be reloaded.
+  const [stats, setStats] = useState({ views: artwork?.views || 0, downloads: artwork?.downloads || 0 });
+  useEffect(() => {
+    setStats({ views: artwork?.views || 0, downloads: artwork?.downloads || 0 });
+  }, [artwork?.views, artwork?.downloads]);
+  const handleStatsChange = useCallback((next) => setStats((prev) => ({ ...prev, ...next })), []);
 
   // Skip broken records instead of crashing the whole grid
   if (!artwork || !artwork.imageURL || artwork.mediaType === undefined) return null;
@@ -76,6 +102,7 @@ const ArtworkCard = ({ artwork, onSelect }) => {
       <CardWrapper onContextMenu={blockContext}>
         <CardFrame
           artwork={artwork}
+          stats={stats}
           onClick={() => (onSelect ? onSelect(artwork) : setModalOpen(true))}
         />
       </CardWrapper>
@@ -84,6 +111,7 @@ const ArtworkCard = ({ artwork, onSelect }) => {
         <PreviewModal
           artwork={artwork}
           onClose={() => setModalOpen(false)}
+          onStatsChange={handleStatsChange}
         />
       )}
     </>

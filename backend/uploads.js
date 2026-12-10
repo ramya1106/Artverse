@@ -76,7 +76,7 @@ const multerUpload = multer({
   storage: limitedDiskStorage(),
   // The size check for each type is in the storage above. This is only a safety net, set one byte
   // above the biggest limit so the storage always reports first with the clearer message.
-  limits: { fileSize: MAX_VIDEO_BYTES + 1, files: 1, fields: 5, fieldSize: 1024 },
+  limits: { fileSize: MAX_VIDEO_BYTES + 1, files: 1, fields: 8, fieldSize: 4096 }, // category, device, width, height, title, keywords
   fileFilter: (req, file, cb) => {
     const isImage = file.mimetype.startsWith("image/");
     const isVideo = file.mimetype === "video/mp4";

@@ -38,3 +38,33 @@ export const EmptyState = styled.div`
     stroke-linejoin: round;
   }
 `;
+
+// The text under "No artworks match ..."
+export const EmptyHint = styled.p`
+  max-width: 360px;
+  text-align: center;
+  text-transform: none;
+  letter-spacing: 0.04em;
+  line-height: 1.6;
+  color: ${({ theme }) => theme.colors.textDim};
+`;
+
+export const EmptyAction = styled.button`
+  padding: 0.7rem 1.4rem;
+  border: 1px solid ${({ theme }) => theme.colors.borderHover};
+  color: ${({ theme }) => theme.colors.text};
+  font-family: ${({ theme }) => theme.fonts.mono};
+  font-size: 0.6rem;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  transition: border-color ${({ theme }) => theme.transitions.fast};
+
+  &:hover { border-color: ${({ theme }) => theme.colors.red}; }
+`;
+
+// While a new page is loading the old one stays on screen, a little dimmed, so the page does not jump
+export const Busy = styled.div`
+  opacity: ${({ $busy }) => ($busy ? 0.45 : 1)};
+  pointer-events: ${({ $busy }) => ($busy ? 'none' : 'auto')};
+  transition: opacity 0.2s ease;
+`;

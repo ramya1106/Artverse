@@ -1,5 +1,8 @@
-// Makes the public preview of an image: shrunk to about 1000px on the longest side, with the ARTVERSE
-// watermark, using Sharp. The original file is only read, it is never changed.
+// Makes the public files of an image with Sharp. The original file is only read, it is never changed.
+//   - makePreview: shrunk to about 1000px on the longest side. Premium artworks get the ARTVERSE watermark,
+//     free artworks get a clean preview ({ watermark: false }).
+//   - makeWatermarkedDownload: the full size, high quality file that visitors get when they download a
+//     Premium artwork without paying. It carries the same watermark.
 //
 // The watermark is one horizontal row of ARTVERSE in the middle of the picture, white and see-through,
 // about half as wide as the picture, with a faint dark shadow so it still shows on light pictures.
@@ -84,7 +87,7 @@ export const watermarkRow = async (previewWidth) => {
 };
 
 // Returns the finished preview as a WEBP file in memory (a 1000px picture is small), and its size.
-export const makePreview = async (filePath) => {
+export const makePreview = async (filePath, { watermark = true } = {}) => {
   const original = await readImage(filePath);
   let shrunk;
   try {
@@ -96,10 +99,41 @@ export const makePreview = async (filePath) => {
     throw new UploadError(415, "This file could not be read as an image. Use a JPG, PNG or WEBP file.");
   }
   const { width, height } = shrunk.info;
-  const row = await watermarkRow(width);
-  const buffer = await sharp(shrunk.data)
-    .composite([{ input: row.buffer, gravity: "centre" }])
-    .webp({ quality: 82 })
-    .toBuffer();
+  let image = sharp(shrunk.data);
+  if (watermark) image = image.composite([{ input: (await watermarkRow(width)).buffer, gravity: "centre" }]);
+  const buffer = await image.webp({ quality: 82 }).toBuffer();
   return { buffer, width, height, originalWidth: original.width, originalHeight: original.height, format: original.format };
+};
+
+// Only the watermarked download can be scaled down, never the original (the private original and the clean
+// downloads are always the untouched upload). A picture with more pixels than this limit is scaled down, keeping
+// its shape. The default of 36 megapixels covers 8K wallpapers (7680x4320 = 33 MP) at full size. Measured here:
+// a 36 MP picture needs about 650 MB of memory to watermark, a 98 MP picture about 1.4 GB. On a server with
+// 2 GB or more, set DOWNLOAD_MAX_MEGAPIXELS=100 (the upload limit) and no picture is ever scaled down.
+const configuredMegapixels = Number(process.env.DOWNLOAD_MAX_MEGAPIXELS);
+export const DOWNLOAD_MAX_PIXELS = Number.isFinite(configuredMegapixels) && configuredMegapixels >= 1
+  ? Math.min(configuredMegapixels, MAX_PIXELS / 1e6) * 1e6
+  : 36_000_000;
+export const DOWNLOAD_JPEG_QUALITY = 92;
+
+// The watermarked download: full size, JPEG quality 92 with full colour detail (4:4:4), the same
+// ARTVERSE row as the preview, scaled to this picture's width. Returns the file in memory and its size.
+export const makeWatermarkedDownload = async (filePath) => {
+  const original = await readImage(filePath);
+  const scale = Math.min(1, Math.sqrt(DOWNLOAD_MAX_PIXELS / (original.width * original.height)));
+  const width = Math.max(1, Math.floor(original.width * scale));
+  const height = Math.max(1, Math.floor(original.height * scale));
+  const row = await watermarkRow(width);
+  try {
+    const buffer = await sharp(filePath, { failOn: "error", limitInputPixels: MAX_PIXELS })
+      .rotate()
+      .resize({ width, height, fit: "fill" })
+      .flatten({ background: "#000000" }) // JPEG has no transparency
+      .composite([{ input: row.buffer, gravity: "centre" }])
+      .jpeg({ quality: DOWNLOAD_JPEG_QUALITY, chromaSubsampling: "4:4:4" })
+      .toBuffer();
+    return { buffer, width, height };
+  } catch {
+    throw new UploadError(415, "This file could not be read as an image. Use a JPG, PNG or WEBP file.");
+  }
 };

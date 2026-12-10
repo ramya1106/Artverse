@@ -3,6 +3,8 @@
 // In development the paths start with /artverse and Vite's proxy (vite.config.js) forwards them
 // to the backend. When the website and backend are on different domains in production, set
 // VITE_API_URL (for example https://api.mysite.com) before building.
+import { getVisitorId } from './utils/visitorId';
+
 export const API_BASE = import.meta.env.VITE_API_URL || '';
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
@@ -64,6 +66,37 @@ export const checkAdminSession = () =>
 
 // Public gallery data
 
+// One page of the gallery. The server does the filtering, the search and the paging, so only the artworks
+// of this page are sent. Takes { device, category, q, page, limit } and returns
+// { items, total, page, limit, totalPages }. category is a subcategory or 'All'.
+export const fetchArtworks = ({ device, category, q, page, limit } = {}, { signal } = {}) => {
+  const params = new URLSearchParams();
+  if (device) params.set('device', device);
+  if (category && category !== 'All') params.set('category', category);
+  if (q && q.trim()) params.set('q', q.trim());
+  if (page) params.set('page', String(page));
+  if (limit) params.set('limit', String(limit));
+  return request(`/artverse/artworks?${params}`, { signal }, 'Failed to fetch gallery');
+};
+
+// Tells the server a visitor opened an artwork. The server decides if it counts (once per visitor per 10
+// minutes, never for robots or the admin), the browser can not send a number. The anonymous visitor id of
+// this browser profile is sent so shared computers with different browsers or profiles count separately. It is never retried. If the
+// admin is logged in in this browser, the token is sent so the server can leave admin views out.
+export const recordArtworkView = async (artworkId) => {
+  const token = getAdminToken();
+  try {
+    const res = await fetch(`${API_BASE}/artverse/gallery/${artworkId}/view`, {
+      method: 'POST',
+      keepalive: true,
+      headers: { 'X-Visitor-Id': getVisitorId(), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    });
+    return res.ok ? await res.json() : null; // { counted, views }
+  } catch {
+    return null;
+  }
+};
+
 // device is optional ('Mobile' or 'Desktop'), without it every artwork is returned
 const deviceQuery = (device) => (device ? `?device=${encodeURIComponent(device)}` : '');
 
@@ -85,8 +118,9 @@ export const fetchPricing = () =>
 
 // Admin actions
 
-// Takes (file, { category, device, width, height }) or a ready made FormData.
-// width and height are only needed for videos, the browser measures them.
+// Takes (file, { category, device, width, height, title, keywords }) or a ready made FormData.
+// width and height are only needed for videos, the browser measures them. title and keywords are optional,
+// keywords is a list of words.
 export const uploadArtwork = (fileOrFormData, details = {}) => {
   let formData = fileOrFormData;
   if (!(fileOrFormData instanceof FormData)) {
@@ -94,6 +128,8 @@ export const uploadArtwork = (fileOrFormData, details = {}) => {
     formData.append('image', fileOrFormData); // the name must match upload.single("image") in the backend
     formData.append('category', details.category);
     formData.append('device', details.device);
+    if (details.title) formData.append('title', details.title);
+    if (details.keywords && details.keywords.length) formData.append('keywords', JSON.stringify(details.keywords));
     if (details.width && details.height) {
       formData.append('width', details.width);
       formData.append('height', details.height);
@@ -129,9 +165,10 @@ export const updateFollowers = (count) =>
 
 // Downloads
 
-// Asks the backend for a link to the original file. The backend decides if the visitor may have
-// it and counts the download. Paid artworks need the paymentId, which the backend checks against
-// its own payment record every time. Returns { url, expiresAt, counted }.
+// Asks the backend for a download link. The backend decides what the visitor may have and counts the
+// download. Without a paymentId a Premium artwork gives its WATERMARKED copy ({ watermarked: true }). With
+// a paymentId the backend checks its own payment record every time and gives the clean original.
+// Returns { url, expiresAt, counted, watermarked, downloads }.
 export const requestDownloadLink = (artworkId, paymentId) =>
   request(`/artverse/download/${artworkId}`, {
     method: 'POST',

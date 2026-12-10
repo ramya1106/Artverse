@@ -106,6 +106,7 @@ export const PageFooter = styled.footer`
   }
 `;
 
+
 export const FooterTop = styled.div`
   display: grid;
   grid-template-columns: 1.2fr 1fr 1fr;
@@ -115,10 +116,17 @@ export const FooterTop = styled.div`
   margin-bottom: 2rem;
 
   @media (max-width: ${({ theme }) => theme.breakpoints.md}) {
-    grid-template-columns: 1fr;
-    gap: 2rem;
+    grid-template-columns: 1fr 1fr;
+    gap: 2rem 1rem;
+  }
+
+  @media (max-width: ${({ theme }) => theme.breakpoints.md}) {
+    & > :first-child {
+      grid-column: 1 / -1;
+    }
   }
 `;
+
 
 export const FooterBrand = styled.div``;
 

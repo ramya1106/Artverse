@@ -1,7 +1,7 @@
 // Artverse backend (Express + MongoDB).
 //
 // What is in this file:
-//   - public routes: gallery, latest drops, stats, pricing, download links
+//   - public routes: gallery (with search and paging), latest drops, stats, pricing, artwork views, download links
 //   - payment routes: Razorpay order, verify and webhook
 //   - admin routes (need a login token): upload, edit category, delete, revenue, per artwork stats
 //
@@ -18,7 +18,8 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { media, assetsToDestroy } from "./media.js";
 import { receiveUpload, describeUploadError } from "./uploads.js";
-import { istDay, visitorKeyFor, tooManyLinkRequests, tooManyViewRequests, looksLikeBot } from "./visitors.js";
+import { istDay, visitorKeyFor, viewerKeyFor, tooManyViewsAdded, tooManyLinkRequests, tooManyViewRequests, tooManyArtworkViewRequests, looksLikeBot } from "./visitors.js";
+import { InputError, normalizeKeywords, normalizeTitle, buildSearchFilter, MAX_SEARCH_LENGTH } from "./keywords.js";
 
 dotenv.config();
 
@@ -54,25 +55,36 @@ const gallerySchema = new mongoose.Schema(
     // Mobile or Desktop. Artworks from before this existed get it filled in when the server starts.
     device: { type: String, enum: ["Mobile", "Desktop"] },
 
-    // "r2" for everything uploaded since the move to Cloudflare R2. Older artworks have no value
-    // and are still stored in Cloudinary.
+    // Always "r2". Everything is stored in Cloudflare R2.
     storage: String,
+
+    // An optional name and optional search words. Older artworks have none, they read as "" and [].
+    title:    { type: String, default: "" },
+    keywords: { type: [String], default: [] },
+
+    // How many times the artwork was opened in the preview (once per visitor per 10 minutes) and how many
+    // downloads were authorised (same rule as the download records). They are only ever changed with an
+    // atomic $inc in the routes below, never from a value sent by the browser.
+    views:     { type: Number, default: 0 },
+    downloads: { type: Number, default: 0 },
 
     // Where the files are in R2. They are internal and never sent to the browser. The real, full size
     // original of an image is in the private bucket. select:false keeps these out of every query
     // unless a route asks for them on purpose.
-    originalKey: { type: String, select: false },
-    previewKey:  { type: String, select: false },
-    videoKey:    { type: String, select: false },
+    originalKey:    { type: String, select: false },
+    previewKey:     { type: String, select: false },
+    videoKey:       { type: String, select: false },
+    // Premium images only: the full size WATERMARKED file (public bucket) that visitors get without paying
+    watermarkedKey: { type: String, select: false },
+    // Is the website preview watermarked? Premium artworks: yes. Free artworks: no. Artworks made before
+    // this field existed have no value, and all their previews are watermarked (see scripts/rebuild-previews.js).
+    previewWatermarked: { type: Boolean, select: false },
     originalProtected: { type: Boolean, default: false },
-
-    // Older artworks only: where their private original is in Cloudinary (see legacyCloudinary.js)
-    originalPublicId: { type: String, select: false },
-    originalFormat:   { type: String, select: false },
-    previewPublicId:  { type: String, select: false },
   },
   { versionKey: false }
 );
+// Keeps the gallery pages and the filters fast and the order of the pages stable
+gallerySchema.index({ device: 1, category: 1, date_created: -1, _id: -1 });
 
 // Mobile or Desktop, and the subcategories under them. "All" is only a filter, not a real category.
 // "Epic" is an older category. It is not offered any more, but artworks that already have it keep it,
@@ -92,8 +104,8 @@ const parsePrice = (value) => {
 };
 const PRICE_MAP = { Epic: 0, Top: 0, Premium: parsePrice(process.env.PREMIUM_PRICE_RUPEES), "Live Wallpapers": 0 };
 const getPriceRupees = (category) => PRICE_MAP[category] ?? 0;
-// Videos are free only for now. The download route ignores prices for videos.
-if (PRICE_MAP["Live Wallpapers"] > 0) console.warn("Live Wallpapers has a price, but videos cannot be sold yet.");
+// Live Wallpapers are always free. (A video that should be sold is uploaded as Premium.)
+if (PRICE_MAP["Live Wallpapers"] > 0) console.warn("Live Wallpapers has a price, but free videos cannot be sold. Upload the video as Premium.");
 
 const downloadSchema = new mongoose.Schema(
   {
@@ -143,7 +155,15 @@ const paymentSchema = new mongoose.Schema(
   { versionKey: false }
 );
 
+// One row per artwork per visitor: when that visitor's last counted view was. The key is a hash (see
+// visitors.js), never the IP. Rows older than a day are removed (see the view route), they only matter for 10 minutes.
+const artworkViewSchema = new mongoose.Schema(
+  { key: { type: String, required: true, unique: true }, viewedAt: { type: Date, default: Date.now } },
+  { versionKey: false }
+);
+
 const Gallery  = mongoose.model("Gallery",  gallerySchema,  "gallery");
+const ArtworkView = mongoose.model("ArtworkView", artworkViewSchema, "artworkviews");
 const Download = mongoose.model("Download", downloadSchema, "download");
 const Stats    = mongoose.model("Stats",    statsSchema,    "stats");
 const Payment  = mongoose.model("Payment",  paymentSchema,  "payments");
@@ -152,20 +172,35 @@ const Payment  = mongoose.model("Payment",  paymentSchema,  "payments");
 const REVENUE_STATUSES = ["paid", "partially_refunded", "refunded"];
 const isValidId = (id) => mongoose.Types.ObjectId.isValid(id);
 
+// Adds 1 to a counter of an artwork (views or downloads) in ONE atomic database step and returns the new
+// number. $inc cannot lose a count when many requests arrive together, and it creates the field for
+// older artworks that do not have it yet. Counters are only ever changed here, never from a number sent by
+// the browser. The driver's own call is used so the hidden storage fields are not part of this update.
+const incrementCounter = async (id, field) => {
+  const updated = await Gallery.collection.findOneAndUpdate({ _id: new mongoose.Types.ObjectId(id) }, { $inc: { [field]: 1 } }, { returnDocument: "after" });
+  return updated?.[field];
+};
+
 // The storage keys are internal, so they are removed before an artwork is sent to the browser.
-const INTERNAL_FIELDS = ["originalKey", "previewKey", "videoKey", "originalPublicId", "originalFormat", "previewPublicId"];
+const INTERNAL_FIELDS = ["originalKey", "previewKey", "videoKey", "watermarkedKey", "previewWatermarked"];
 const toPublic = (doc) => {
   const obj = doc.toObject();
   INTERNAL_FIELDS.forEach((field) => delete obj[field]);
   return obj;
 };
 
-// Videos can only be Live Wallpapers and images can never be. Returns an error text or null.
+// A video is a Live Wallpaper (free) or Premium (watermarked until bought). Images can never be Live Wallpapers.
+// Returns an error text or null.
 const mediaCategoryError = (isVideo, category) => {
-  if (isVideo && category !== "Live Wallpapers") return "Videos must stay in Live Wallpapers";
+  if (isVideo && category !== "Live Wallpapers" && category !== "Premium") return "Videos must be Live Wallpapers or Premium";
   if (!isVideo && category === "Live Wallpapers") return "Only videos can be Live Wallpapers";
   return null;
 };
+
+// Premium images get the ARTVERSE watermark on their preview and their free download. Free ones never do.
+// Which download a visitor may have is decided by this (Premium or not) and a verified payment, never by the price.
+// The price only sets the amount of the Razorpay order.
+const isPremiumCategory = (category) => category === "Premium";
 
 // Artworks from before Mobile and Desktop existed have no device. They get one from their shape: taller
 // than wide is Mobile, anything else is Desktop. It only fills in what is missing, so it is safe to
@@ -313,6 +348,92 @@ app.get("/artverse/latest", async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
+// The gallery page the website shows: filters, search and paging all happen here, so the browser only
+// ever receives one page. Query: device, category (a subcategory, or All), q (search text), page, limit.
+// Answers { items, total, page, limit, totalPages }. The older routes above still answer with a plain list.
+const PAGE_SIZE_DEFAULT = 12, PAGE_SIZE_MAX = 60;
+const positiveInt = (value, fallback, max = Infinity) => {
+  if (value === undefined) return fallback;
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 1 && n <= max ? n : null;
+};
+
+app.get("/artverse/artworks", async (req, res) => {
+  const { device, category, q } = req.query;
+  const filter = {};
+  if (device !== undefined) {
+    if (typeof device !== "string" || !DEVICES.includes(device)) return res.status(400).json({ error: "Invalid device" });
+    filter.device = device;
+  }
+  if (category !== undefined && category !== "All") {
+    if (typeof category !== "string" || ![...CATEGORIES, "Epic"].includes(category)) return res.status(400).json({ error: "Invalid category" });
+    filter.category = category;
+  }
+  if (q !== undefined && (typeof q !== "string" || q.length > MAX_SEARCH_LENGTH * 4)) return res.status(400).json({ error: "Invalid search" });
+  const page = positiveInt(req.query.page, 1), limit = positiveInt(req.query.limit, PAGE_SIZE_DEFAULT, PAGE_SIZE_MAX);
+  if (page === null || limit === null) return res.status(400).json({ error: "Invalid page or limit" });
+
+  const search = buildSearchFilter(q);
+  const query = search ? { $and: [filter, search] } : filter;
+  try {
+    const total = await Gallery.countDocuments(query);
+    // _id is the tie breaker, so artworks made at the same moment never switch pages between requests
+    const items = await Gallery.find(query).sort({ date_created: -1, _id: -1 }).skip((page - 1) * limit).limit(limit);
+    res.json({ items, total, page, limit, totalPages: Math.ceil(total / limit) });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// Artwork views. The website calls this when a visitor opens an artwork in the big preview (never for
+// thumbnails or page loads). A visitor is a random anonymous id made by the browser (X-Visitor-Id, saved
+// only as a hash), or IP and browser if there is none (see viewerKeyFor). The same visitor adds at most
+// 1 view per artwork per 10 minutes, so on a shared computer the next person is counted after that. How it
+// stays exact:
+//   1. a row older than 10 minutes is renewed with one atomic update, only one request can win it
+//   2. otherwise a new row is created, and the unique key lets only one request create it
+// Only the winner adds 1 to the artwork with $inc, so retries, double clicks and requests at the same
+// moment count once. Robots and a logged in admin are not counted. One IP can add only a limited number of
+// views to one artwork per 10 minutes, so invented ids cannot inflate the number.
+const VIEW_WINDOW_MS = 10 * 60 * 1000;
+const VIEW_KEEP_MS = 24 * 60 * 60 * 1000; // rows only matter for 10 minutes, a day is plenty
+// Old rows are deleted at most once an hour, by whichever request comes first
+let lastViewCleanup = 0;
+const cleanOldViews = () => {
+  if (Date.now() - lastViewCleanup < 60 * 60 * 1000) return;
+  lastViewCleanup = Date.now();
+  ArtworkView.deleteMany({ viewedAt: { $lt: new Date(Date.now() - VIEW_KEEP_MS) } }).catch((err) => console.error("View cleanup failed:", err.message));
+};
+const isAdminRequest = (req) => {
+  const header = req.headers.authorization || "";
+  if (!header.startsWith("Bearer ")) return false;
+  try { return jwt.verify(header.slice(7), process.env.JWT_SECRET).role === "admin"; } catch { return false; }
+};
+
+app.post("/artverse/gallery/:id/view", async (req, res) => {
+  const { id } = req.params;
+  if (!isValidId(id)) return res.status(400).json({ error: "Invalid artwork id" });
+  if (tooManyArtworkViewRequests(req.ip)) return res.status(429).json({ error: "Too many requests" });
+  try {
+    const artwork = await Gallery.findById(id).select("views");
+    if (!artwork) return res.status(404).json({ error: "Artwork not found" });
+    if (looksLikeBot(req.headers["user-agent"]) || isAdminRequest(req)) return res.json({ counted: false, views: artwork.views });
+
+    cleanOldViews();
+    const key = `${id}:${viewerKeyFor(req)}`;
+    const now = new Date();
+    let counted = !!(await ArtworkView.findOneAndUpdate({ key, viewedAt: { $lte: new Date(now.getTime() - VIEW_WINDOW_MS) } }, { $set: { viewedAt: now } }));
+    if (!counted) {
+      try { await ArtworkView.create({ key, viewedAt: now }); counted = true; }
+      catch (err) { if (err.code !== 11000) throw err; } // seen within the last 10 minutes, or another request just created it
+    }
+    if (!counted) return res.json({ counted: false, views: artwork.views });
+    if (tooManyViewsAdded(req.ip, id)) return res.json({ counted: false, views: artwork.views });
+    res.json({ counted: true, views: await incrementCounter(id, "views") });
+  } catch (err) {
+    console.error("Could not count an artwork view:", err.message);
+    res.status(500).json({ error: "Could not count the view" });
+  }
+});
+
 // Upload
 
 // The file is received by receiveUpload (uploads.js): images up to 50 MB, videos up to 100 MB.
@@ -324,8 +445,8 @@ app.post("/artverse/upload", requireAdmin, receiveUpload, async (req, res) => {
 
     const isVideo  = req.file.mimetype === "video/mp4";
     const { device } = req.body;
-    // Videos always go to Live Wallpapers, the admin only picks a category for images.
-    const category = isVideo ? "Live Wallpapers" : req.body.category;
+    // A video is a free Live Wallpaper unless the admin picks Premium for it.
+    const category = isVideo ? (req.body.category === "Premium" ? "Premium" : "Live Wallpapers") : req.body.category;
 
     if (!DEVICES.includes(device)) return res.status(400).json({ error: "Choose Mobile or Desktop" });
     if (!category) return res.status(400).json({ error: "Category is required" });
@@ -333,15 +454,28 @@ app.post("/artverse/upload", requireAdmin, receiveUpload, async (req, res) => {
     const ruleError = mediaCategoryError(isVideo, category);
     if (ruleError) return res.status(400).json({ error: ruleError });
 
-    // Videos stay public and free. The browser measures the video and sends its size, which only
+    // The title and the keywords are optional. They are checked here, before any file goes to R2.
+    let title, keywords;
+    try {
+      title = normalizeTitle(req.body.title);
+      keywords = normalizeKeywords(req.body.keywords);
+    } catch (err) {
+      if (err instanceof InputError) return res.status(400).json({ error: err.message });
+      throw err;
+    }
+
+    // Free videos stay public and unchanged. A Premium video has a private original and a public watermarked
+    // copy (see media.uploadPremiumVideo). The browser measures the video and sends its size, which only
     // decides the shape of its card in the gallery.
     if (isVideo) {
-      const video = await media.uploadVideo(req.file.path);
+      const premium = isPremiumCategory(category);
+      const video = premium ? await media.uploadPremiumVideo(req.file.path) : await media.uploadVideo(req.file.path);
       try {
         const size = (value) => (Number.isInteger(Number(value)) && Number(value) > 0 && Number(value) <= 20000 ? Number(value) : undefined);
         const saved = await Gallery.create({
-          imageURL: video.url, category, device, mediaType: "video", storage: "r2", videoKey: video.videoKey,
+          imageURL: video.url, category, device, mediaType: "video", storage: "r2", videoKey: video.videoKey, title, keywords,
           width: size(req.body.width), height: size(req.body.height),
+          ...(premium ? { originalKey: video.originalKey, previewWatermarked: true, originalProtected: true } : {}),
         });
         return res.json(toPublic(saved));
       } catch (err) {
@@ -351,14 +485,16 @@ app.post("/artverse/upload", requireAdmin, receiveUpload, async (req, res) => {
       }
     }
 
-    // Images: the untouched original goes to the private bucket, the watermarked preview to the public one
-    const image = await media.uploadImage(req.file.path);
+    // Images: the untouched original goes to the private bucket. The public bucket gets the preview, which
+    // is watermarked for Premium and clean for free artworks, and for Premium also a full size watermarked download.
+    const image = await media.uploadImage(req.file.path, { premium: isPremiumCategory(category) });
     try {
       const saved = await Gallery.create({
-        imageURL: image.previewUrl, category, device, mediaType: "image", storage: "r2",
+        imageURL: image.previewUrl, category, device, mediaType: "image", storage: "r2", title, keywords,
         // The preview has the same shape as the original, so the original's size is fine for the layout
         width: image.width, height: image.height,
-        originalKey: image.originalKey, previewKey: image.previewKey, originalProtected: true,
+        originalKey: image.originalKey, previewKey: image.previewKey, watermarkedKey: image.watermarkedKey,
+        previewWatermarked: image.previewWatermarked, originalProtected: true,
       });
       res.json(toPublic(saved));
     } catch (err) {
@@ -377,17 +513,65 @@ app.post("/artverse/upload", requireAdmin, receiveUpload, async (req, res) => {
 
 // Download links
 //
-// This is the only way to get an original file, the browser never sees its real address.
-// The route works out what the visitor is allowed to have, counts the download and answers with
-// a link that stops working after a few minutes.
+// This is the only way to get a download. The route works out what the visitor is allowed to have, counts
+// the download and answers with a link that stops working after a few minutes.
 //
-//   Free artwork:  anyone gets a link. It counts once per visitor per artwork per day.
-//   Paid artwork:  needs a verified payment for this artwork (checked here every time, the
-//                  browser's word is never enough). The payment can ask for a fresh link as
-//                  often as needed for 30 days without paying again, but it counts only once.
-//   Videos:        public and free for now, they keep the file they already have.
+//   Free artwork:     anyone gets a link to the clean original (private bucket; a free video is public).
+//   Premium artwork:  - with a verified payment for THIS artwork (checked here every time, the browser's word
+//                       is never enough): a link to the clean original. The payment can ask for a fresh link
+//                       as often as needed for 30 days without paying again, but it counts only once.
+//                     - without a payment: a link to the full size WATERMARKED file (public bucket). The
+//                       original is never reachable this way.
+//   Videos:           the same rules. A Premium video's public file is the watermarked one, its original is private.
+//
+// Counting: the artwork's own `downloads` counter goes up by one (atomic $inc) for EVERY request that is
+// authorised and got a link. Refused or failed requests (402, 403, 404, 429, 500) never count. It is a
+// request for a file, not proof that the file was saved. The downloads collection is separate: it keeps
+// the site-wide "unique downloads" total (once per visitor per artwork per day, once per payment).
 
 const REDOWNLOAD_DAYS = 30;
+
+// Adds 1 to the artwork's download counter in one atomic step. A failure here is logged and never makes
+// the visitor's download fail. Returns the new number.
+const countArtworkDownload = async (id) => {
+  try {
+    return await incrementCounter(id, "downloads");
+  } catch (err) {
+    console.error("Could not add to the artwork download count:", err.message);
+  }
+};
+
+// One record per visitor per artwork per day. Returns true if this download is new.
+const recordVisitorDownload = async (req, id) => {
+  const day = istDay();
+  try {
+    await Download.create({ artworkId: id, day, dedupeKey: `${id}:${visitorKeyFor(req)}:${day}` });
+    return true;
+  } catch (err) {
+    if (err.code !== 11000) throw err; // 11000 = same visitor, same artwork, same day
+    return false;
+  }
+};
+
+// Premium artworks from before watermarked downloads existed have no watermarked file yet. It is made the
+// first time it is asked for, from the private original. Requests at the same moment share one job, and
+// if two servers race, only one file is kept.
+const watermarkJobs = new Map();
+const ensureWatermarkedKey = (artwork) => {
+  if (artwork.watermarkedKey) return Promise.resolve(artwork.watermarkedKey);
+  const id = String(artwork._id);
+  if (!watermarkJobs.has(id)) {
+    const job = (async () => {
+      const built = await media.buildWatermarkedDownload(artwork);
+      const saved = await Gallery.updateOne({ _id: artwork._id, watermarkedKey: { $exists: false } }, { $set: { watermarkedKey: built.watermarkedKey } });
+      if (saved.modifiedCount) return built.watermarkedKey;
+      await media.destroyAssets(built.assets); // somebody else saved theirs first
+      return (await Gallery.findById(id).select("+watermarkedKey"))?.watermarkedKey;
+    })().finally(() => watermarkJobs.delete(id));
+    watermarkJobs.set(id, job);
+  }
+  return watermarkJobs.get(id);
+};
 
 app.post("/artverse/download/:id", async (req, res) => {
   const { id } = req.params;
@@ -396,29 +580,34 @@ app.post("/artverse/download/:id", async (req, res) => {
     return res.status(429).json({ error: "Too many download requests. Please wait a few minutes." });
 
   try {
-    const artwork = await Gallery.findById(id).select("+originalKey +originalPublicId +originalFormat");
+    const artwork = await Gallery.findById(id).select("+originalKey +watermarkedKey +videoKey");
     if (!artwork) return res.status(404).json({ error: "Artwork not found" });
 
-    const isVideo = artwork.mediaType === "video";
-    const isPaid  = !isVideo && getPriceRupees(artwork.category) > 0;
+    // What the visitor may have depends on the KIND of artwork (Premium or not) and on a verified payment
+    // for this artwork. The price is not part of this decision, so a Premium artwork can never be handed
+    // out clean because its price is 0 or was changed.
+    const premium = isPremiumCategory(artwork.category);
 
-    if (!isPaid) {
-      // The link is signed here without asking R2 anything, so it cannot fail halfway and leave a
-      // download counted without a link.
+    // Every authorised request that got a link is counted on the artwork (see countAuthorizedDownload). The
+    // link is signed here without asking R2 anything, so it cannot fail after the count.
+    if (!premium) {
       const link = await media.downloadLink(artwork);
-      const day = istDay();
-      let counted = true;
-      try {
-        await Download.create({ artworkId: id, day, dedupeKey: `${id}:${visitorKeyFor(req)}:${day}` });
-      } catch (err) {
-        if (err.code !== 11000) throw err; // 11000 = same visitor, same artwork, same day
-        counted = false;
-      }
-      return res.json({ ...link, counted });
+      const counted = await recordVisitorDownload(req, id);
+      const downloads = await countArtworkDownload(id);
+      return res.json({ ...link, counted, watermarked: false, downloads });
     }
 
     const { razorpay_payment_id } = req.body || {};
-    if (typeof razorpay_payment_id !== "string" || !razorpay_payment_id)
+
+    // No payment sent: the visitor gets the watermarked copy, never the original
+    if (razorpay_payment_id === undefined || razorpay_payment_id === null || razorpay_payment_id === "") {
+      if (artwork.mediaType !== "video") artwork.watermarkedKey = await ensureWatermarkedKey(artwork);
+      const link = await media.downloadLink(artwork, { watermarked: true });
+      const counted = await recordVisitorDownload(req, id);
+      const downloads = await countArtworkDownload(id);
+      return res.json({ ...link, counted, watermarked: true, downloads });
+    }
+    if (typeof razorpay_payment_id !== "string")
       return res.status(402).json({ error: "Payment required for this artwork" });
 
     // The payment is looked up in our own database on every request. It must belong to this
@@ -436,10 +625,8 @@ app.post("/artverse/download/:id", async (req, res) => {
 
     const link = await media.downloadLink(artwork);
 
-    // The first link for a payment is counted, later ones for the same payment are not.
-    // The unique dedupeKey is what guarantees this, so even many requests at the same moment
-    // can only create one row (the others get the duplicate error 11000).
-    // downloadCounted is also checked so payments counted before this change are not counted twice.
+    // The site-wide download record (the "Downloads" total in the admin dashboard) still counts a payment
+    // once. The artwork's own counter counts every authorised request.
     let counted = false;
     if (!payment.downloadCounted) {
       try {
@@ -450,7 +637,8 @@ app.post("/artverse/download/:id", async (req, res) => {
         if (err.code !== 11000) throw err;
       }
     }
-    res.json({ ...link, counted });
+    const downloads = await countArtworkDownload(id);
+    res.json({ ...link, counted, watermarked: false, downloads });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -509,7 +697,8 @@ app.post("/artverse/payment/order", async (req, res) => {
     if (!artwork) return res.status(404).json({ error: "Artwork not found" });
 
     const priceRupees = getPriceRupees(artwork.category);
-    if (priceRupees <= 0) return res.status(400).json({ error: "This artwork is free" });
+    if (priceRupees <= 0)
+      return res.status(400).json({ error: isPremiumCategory(artwork.category) ? "This artwork is not for sale right now" : "This artwork is free" });
     const amount = Math.round(priceRupees * 100); // Razorpay wants paise
 
     const order = await razorpay.orders.create({
@@ -714,8 +903,9 @@ app.patch("/artverse/admin/gallery/:id", requireAdmin, async (req, res) => {
   if (!isValidId(id)) return res.status(400).json({ error: "Invalid artwork id" });
   if (category === undefined && device === undefined) return res.status(400).json({ error: "Nothing to change" });
   if (device !== undefined && !DEVICES.includes(device)) return res.status(400).json({ error: "Invalid device" });
+  let rebuilt = null, oldAssets = [];
   try {
-    const artwork = await Gallery.findById(id);
+    const artwork = await Gallery.findById(id).select("+originalKey +previewKey +watermarkedKey +previewWatermarked");
     if (!artwork) return res.status(404).json({ error: "Artwork not found" });
 
     // An artwork can always keep the category it already has (this matters for the older "Epic")
@@ -723,12 +913,40 @@ app.patch("/artverse/admin/gallery/:id", requireAdmin, async (req, res) => {
       if (!CATEGORIES.includes(category)) return res.status(400).json({ error: "Invalid category" });
       const ruleError = mediaCategoryError(artwork.mediaType === "video", category);
       if (ruleError) return res.status(400).json({ error: ruleError });
+      // A video's public file is clean (free) or watermarked (Premium), and changing that means making the file
+      // again. That is not offered for videos: upload it again in the category you want.
+      if (artwork.mediaType === "video" && isPremiumCategory(category) !== isPremiumCategory(artwork.category))
+        return res.status(400).json({ error: "A video cannot be moved between free and Premium. Upload it again in the category you want." });
+
+      // Moving an image between free and Premium changes its public files: a Premium preview must be
+      // watermarked and has a watermarked download, a free preview must be clean. They are made again from
+      // the private original BEFORE the category is saved, so the site never shows a clean Premium preview.
+      // If this fails nothing is changed.
+      if (artwork.mediaType === "image" && artwork.originalKey && isPremiumCategory(category) !== isPremiumCategory(artwork.category)) {
+        try {
+          rebuilt = await media.rebuildImage(artwork, { premium: isPremiumCategory(category) });
+        } catch (err) {
+          console.error("Could not rebuild the files of artwork", id, err);
+          return res.status(502).json({ error: "Could not prepare the picture files for this category. Nothing was changed, please try again." });
+        }
+        oldAssets = assetsToDestroy({ previewKey: artwork.previewKey, watermarkedKey: artwork.watermarkedKey });
+        artwork.imageURL = rebuilt.previewUrl;
+        artwork.previewKey = rebuilt.previewKey;
+        artwork.watermarkedKey = rebuilt.watermarkedKey; // undefined for free: the field is removed
+        artwork.previewWatermarked = rebuilt.previewWatermarked;
+      }
       artwork.category = category;
     }
     if (device !== undefined) artwork.device = device;
     await artwork.save();
+    // The replaced public files are not needed any more. Not awaited, failures are only logged.
+    if (oldAssets.length) media.destroyAssets(oldAssets).then((failed) => { if (failed.length) console.error("R2 cleanup did not finish:", failed); });
     res.json(toPublic(artwork));
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) {
+    // The new files were made but the artwork could not be saved, so they would be left with no artwork
+    if (rebuilt) media.destroyAssets(rebuilt.assets).catch(() => {});
+    res.status(500).json({ error: err.message });
+  }
 });
 
 // Payment and download records are kept on purpose when an artwork is deleted, so revenue stays correct.
@@ -737,7 +955,7 @@ app.delete("/artverse/admin/gallery/:id", requireAdmin, async (req, res) => {
   if (!isValidId(id)) return res.status(400).json({ error: "Invalid artwork id" });
   try {
     // The storage keys are hidden by default, so they are asked for here on purpose
-    const artwork = await Gallery.findById(id).select("+originalKey +previewKey +videoKey");
+    const artwork = await Gallery.findById(id).select("+originalKey +previewKey +videoKey +watermarkedKey");
     if (!artwork) return res.status(404).json({ error: "Artwork not found" });
     await artwork.deleteOne();
 
@@ -746,9 +964,6 @@ app.delete("/artverse/admin/gallery/:id", requireAdmin, async (req, res) => {
     media.destroyAssets(assetsToDestroy(artwork)).then((failed) => {
       if (failed.length) console.error("R2 cleanup did not finish:", failed);
     });
-    // Artworks from before R2 have no files in R2. Their files stay in Cloudinary on purpose, nothing
-    // of theirs is deleted, so delete them from the Cloudinary dashboard if they are not wanted.
-    if (artwork.storage !== "r2") console.warn(`Artwork ${id} was stored in Cloudinary. Its files were left there.`);
     res.json({ deleted: true, id });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });

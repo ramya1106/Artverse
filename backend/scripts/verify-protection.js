@@ -31,7 +31,7 @@ export const runVerify = async (args, ctx) => {
 
   for (const doc of docs) {
     const id = String(doc._id);
-    if (doc.storage !== "r2" || !doc.originalKey) { olderStorage++; ctx.log(`NOT CHECKED    ${id}  stored before the move to R2 (Cloudinary)`); continue; }
+    if (doc.storage !== "r2" || !doc.originalKey) { olderStorage++; ctx.log(`NOT CHECKED    ${id}  has no private original in R2`); continue; }
     const problems = await checkProtection({ http: ctx.http, links: ctx.linksFor(doc.originalKey) }, { previewUrl: doc.imageURL, strict: true });
     if (problems.length) { bypasses++; ctx.log(`BYPASS         ${id}  ${problems.join("; ")}`); } else ok++;
   }

@@ -2,6 +2,8 @@ import { useState, useCallback, useRef } from 'react';
 import { uploadArtwork } from '../../api';
 import { Spinner, Label } from '../../styles/shared';
 import { DEVICES } from '../../data/artworks';
+import { MAX_TITLE_LENGTH } from '../../data/keywords';
+import KeywordPicker from '../KeywordPicker';
 import { MAX_IMAGE_MB, MAX_VIDEO_MB, MAX_IMAGE_BYTES, MAX_VIDEO_BYTES, formatFileSize } from '../../data/uploadLimits';
 import {
   FormWrapper,
@@ -17,6 +19,7 @@ import {
   RemoveButton,
   FormGroup,
   Select,
+  TextInput,
   VideoBadge,
   SubmitButton,
   SuccessCard,
@@ -26,8 +29,9 @@ import {
   ResetButton,
 } from './styledComponents';
 
-// Videos are not listed because they always go to Live Wallpapers
 const IMAGE_CATEGORIES = ['Top', 'Premium'];
+// A video is a free Live Wallpaper, or Premium (watermarked until it is bought)
+const VIDEO_CATEGORIES = ['Live Wallpapers', 'Premium'];
 
 // Reads the width and height of a picture or video in the browser. Used to suggest Mobile or Desktop,
 // and for a video, to tell the server its shape. Gives null if it cannot be read.
@@ -70,6 +74,8 @@ const UploadPost = () => {
   const [category,  setCategory]  = useState('Top');
   const [device,    setDevice]    = useState('Mobile');
   const [size,      setSize]      = useState(null); // { width, height } of the chosen file
+  const [title,     setTitle]     = useState('');
+  const [keywords,  setKeywords]  = useState([]); // optional
   const [dragging,  setDragging]  = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error,     setError]     = useState(null);
@@ -124,6 +130,8 @@ const UploadPost = () => {
     setCategory('Top');
     setDevice('Mobile');
     setSize(null);
+    setTitle('');
+    setKeywords([]);
     if (inputRef.current) inputRef.current.value = '';
   };
 
@@ -132,7 +140,7 @@ const UploadPost = () => {
     setUploading(true);
     setError(null);
     try {
-      await uploadArtwork(file, { category, device, ...(isVideo && size ? size : {}) });
+      await uploadArtwork(file, { category, device, title: title.trim(), keywords, ...(isVideo && size ? size : {}) });
       setSuccess(true);
     } catch (err) {
       setError(err.message);
@@ -205,24 +213,37 @@ const UploadPost = () => {
         </Select>
       </FormGroup>
 
-      {isVideo ? (
+      <FormGroup>
+        <Label htmlFor="category">Category</Label>
+        <Select
+          id="category"
+          value={category}
+          onChange={(e) => setCategory(e.target.value)}
+        >
+          {(isVideo ? VIDEO_CATEGORIES : IMAGE_CATEGORIES).map((c) => (
+            <option key={c} value={c}>{c}</option>
+          ))}
+        </Select>
+      </FormGroup>
+      {isVideo && category === 'Premium' && (
         <VideoBadge>
-          📹 This MP4 will be automatically added to <strong>Live Wallpapers</strong>
+          📹 A watermarked copy is shown and given for free. The original stays private until it is bought. Making it takes a little while.
         </VideoBadge>
-      ) : (
-        <FormGroup>
-          <Label htmlFor="category">Category</Label>
-          <Select
-            id="category"
-            value={category}
-            onChange={(e) => setCategory(e.target.value)}
-          >
-            {IMAGE_CATEGORIES.map((c) => (
-              <option key={c} value={c}>{c}</option>
-            ))}
-          </Select>
-        </FormGroup>
       )}
+
+      <FormGroup>
+        <Label htmlFor="title">Title <span style={{ opacity: 0.6 }}>(optional)</span></Label>
+        <TextInput
+          id="title"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          maxLength={MAX_TITLE_LENGTH}
+          placeholder="Helps visitors find it in search"
+          disabled={uploading}
+        />
+      </FormGroup>
+
+      <KeywordPicker value={keywords} onChange={setKeywords} disabled={uploading} />
 
       {error && (
         <p style={{ color: '#e74c3c', fontSize: '0.7rem', marginBottom: '1rem', letterSpacing: '0.05em' }}>

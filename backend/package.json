@@ -8,6 +8,7 @@
     "dev": "node index.js",
     "test": "node --test --test-concurrency=1 tests/*.test.js",
     "verify-protection": "node scripts/verify-protection.js",
+    "rebuild-previews": "node scripts/rebuild-previews.js",
     "staging-test": "node scripts/staging-test.js",
     "reset-test-data": "node scripts/reset-test-data.js"
   },

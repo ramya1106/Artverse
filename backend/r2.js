@@ -8,6 +8,7 @@
 // Nothing is hardcoded, everything comes from the environment (see .env.example).
 
 import fs from "fs";
+import { pipeline } from "stream/promises";
 import { S3Client, PutObjectCommand, DeleteObjectCommand, GetObjectCommand, ListObjectsV2Command } from "@aws-sdk/client-s3";
 import { Upload } from "@aws-sdk/lib-storage";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
@@ -67,6 +68,12 @@ export const putFile = async ({ bucket, key, filePath, contentType }) => {
 // Uploads something that is already in memory, such as a preview
 export const putBuffer = ({ bucket, key, body, contentType, cacheControl }) =>
   getClient().send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentType: contentType, CacheControl: cacheControl }));
+
+// Saves a file from R2 to a local file by streaming it. Used to rebuild previews from a private original.
+export const getFile = async ({ bucket, key, filePath }) => {
+  const out = await getClient().send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+  await pipeline(out.Body, fs.createWriteStream(filePath));
+};
 
 // Deletes files and never throws. Returns the ones that could not be deleted. Deleting a file that
 // is already gone counts as done.

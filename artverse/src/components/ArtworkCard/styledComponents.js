@@ -81,6 +81,58 @@ export const CardOverlay = styled.div.attrs({ 'data-overlay': true })`
   transition: opacity ${({ theme }) => theme.transitions.smooth};
 `;
 
+// Views and downloads, side by side in the top right corner of the picture. It sits on the picture itself
+// (not under it), so the card keeps the artwork's own shape. It never takes a click: the click goes through
+// to the card and opens the preview.
+export const StatsOverlay = styled.div`
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  color: rgba(255, 255, 255, 0.92);
+  font-family: ${({ theme }) => theme.fonts.mono};
+  font-size: 0.62rem;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+
+  @media (max-width: ${({ theme }) => theme.breakpoints.sm}) {
+    top: 6px;
+    right: 6px;
+    gap: 6px;
+    padding: 3px 6px;
+    font-size: 0.56rem;
+  }
+`;
+
+export const StatItem = styled.span`
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+
+  svg {
+    width: 11px;
+    height: 11px;
+    flex: none;
+    @media (max-width: ${({ theme }) => theme.breakpoints.sm}) {
+      width: 10px;
+      height: 10px;
+    }
+  }
+`;
+
 // Small badge that tells the user it is a video
 export const VideoPlayIndicator = styled.div`
   position: absolute;

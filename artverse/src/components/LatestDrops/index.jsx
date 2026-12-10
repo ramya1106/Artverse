@@ -48,7 +48,6 @@ const LatestDrops = () => {
           <SectionEyebrow>Just Arrived</SectionEyebrow>
           <SectionTitle>Latest Drops</SectionTitle>
         </div>
-        <SectionSub>Fresh work weekly</SectionSub>
       </SectionHeader>
 
       <MasonryGrid $cols={cols}>

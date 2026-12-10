@@ -1,24 +1,83 @@
 import styled, { keyframes } from 'styled-components';
 
-// translate3d lets the browser move the column on the graphics card, which keeps a slow movement smooth
-const scrollUp = keyframes`
-  0%   { transform: translate3d(0, 0, 0); }
-  100% { transform: translate3d(0, -50%, 0); }
+// A slow, low contrast red glow behind the copy
+const emberBloom = keyframes`
+  0%   { opacity: 0.12; transform: translate3d(-1.5%, 1%, 0) scale(0.94); }
+  50%  { opacity: 0.28; transform: translate3d(1.5%, -1%, 0) scale(1.04); }
+  100% { opacity: 0.18; transform: translate3d(0, 1.5%, 0) scale(0.98); }
 `;
 
 export const HeroSection = styled.section`
-  height: calc(100vh - ${({ theme }) => theme.navHeight});
+  /* vh first as a fallback, svh where supported (stable on phones with moving address bars) */
+  min-height: max(560px, calc(100vh - ${({ theme }) => theme.navHeight}));
+  min-height: max(560px, calc(100svh - ${({ theme }) => theme.navHeight}));
   margin-top: ${({ theme }) => theme.navHeight};
   display: grid;
   grid-template-columns: 1fr 1fr;
   overflow: hidden;
   position: relative;
+  isolation: isolate;
 
+  /* On mobile no background is set, so the hero shows the same default as the other sections */
   @media (max-width: ${({ theme }) => theme.breakpoints.md}) {
     grid-template-columns: 1fr;
-    height: auto;
-    min-height: 100svh;
+    min-height: calc(60vh - ${({ theme }) => theme.navHeight});
+    min-height: calc(60svh - ${({ theme }) => theme.navHeight});
   }
+`;
+
+// Desktop and laptop only. Hidden on mobile.
+export const BackgroundLayer = styled.div`
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  background: ${({ theme }) => theme.colors.black};
+
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    background:
+      linear-gradient(to bottom, ${({ theme }) => theme.colors.black}, transparent 90px),
+      linear-gradient(to top, ${({ theme }) => theme.colors.black}, transparent 90px),
+      linear-gradient(90deg, rgba(8,8,8,0.48) 0%, rgba(8,8,8,0.40) 25%, rgba(8,8,8,0.28) 45%, rgba(8,8,8,0.15) 70%, rgba(8,8,8,0.08) 100%);
+  }
+
+  &::after {
+    content: '';
+    position: absolute;
+    z-index: 1;
+    left: -12%;
+    top: 8%;
+    width: 68%;
+    height: 88%;
+    opacity: 0.25;
+    filter: blur(34px);
+    background:
+      radial-gradient(ellipse at 24% 48%, rgba(192, 57, 43, 0.26), transparent 38%),
+      radial-gradient(ellipse at 58% 70%, rgba(231, 76, 60, 0.16), transparent 34%),
+      radial-gradient(ellipse at 38% 18%, rgba(122, 31, 22, 0.34), transparent 42%);
+    animation: ${emberBloom} 8s ease-in-out infinite alternate;
+  }
+
+  @media (max-width: ${({ theme }) => theme.breakpoints.md}) {
+    display: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    &::after { animation: none; }
+  }
+`;
+
+export const BackgroundCanvas = styled.canvas`
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
 `;
 
 export const HeroLeft = styled.div`
@@ -29,35 +88,25 @@ export const HeroLeft = styled.div`
   position: relative;
   z-index: 2;
 
-  &::after {
-    content: '';
-    position: absolute;
-    right: 0;
-    top: 20%;
-    height: 60%;
-    width: 1px;
-    background: linear-gradient(
-      to bottom,
-      transparent,
-      ${({ theme }) => theme.colors.redDim},
-      transparent
-    );
-  }
-
   @media (max-width: ${({ theme }) => theme.breakpoints.lg}) { padding: 3rem 2rem; }
+
   @media (max-width: ${({ theme }) => theme.breakpoints.md}) {
-    padding: 3rem 1.5rem 2rem;
-    &::after { display: none; }
+    padding: 3rem 1rem 2.5rem;
   }
 `;
 
 export const HeroEyebrow = styled.span`
   display: block;
-  font-size: 0.62rem;
+  font-size: clamp(0.62rem, 0.55rem + 0.2vw, 0.72rem);
   letter-spacing: 0.35em;
   text-transform: uppercase;
   color: ${({ theme }) => theme.colors.red};
   margin-bottom: 1.5rem;
+
+  @media (max-width: ${({ theme }) => theme.breakpoints.md}) {
+    letter-spacing: 0.25em;
+    margin-bottom: 1rem;
+  }
 `;
 
 export const HeroTitle = styled.h1`
@@ -68,20 +117,32 @@ export const HeroTitle = styled.h1`
   line-height: 1.05;
   margin-bottom: 1.5rem;
   color: ${({ theme }) => theme.colors.text};
+  overflow-wrap: break-word;
 
   strong {
     font-style: normal;
     font-weight: 600;
     display: block;
   }
+
+  @media (max-width: ${({ theme }) => theme.breakpoints.md}) {
+    font-size: clamp(2rem, 10vw, 3.4rem);
+    margin-bottom: 1.1rem;
+  }
 `;
 
 export const HeroBody = styled.p`
-  font-size: 0.7rem;
+  font-size: clamp(0.72rem, 0.6rem + 0.3vw, 0.85rem);
   line-height: 1.85;
   color: ${({ theme }) => theme.colors.textMuted};
-  max-width: 320px;
+  max-width: 340px;
   margin-bottom: 2.5rem;
+
+  @media (max-width: ${({ theme }) => theme.breakpoints.md}) {
+    font-size: 0.85rem;
+    max-width: 420px;
+    margin-bottom: 1.75rem;
+  }
 `;
 
 export const HeroActions = styled.div`
@@ -89,6 +150,11 @@ export const HeroActions = styled.div`
   gap: 1rem;
   align-items: center;
   flex-wrap: wrap;
+
+  @media (max-width: ${({ theme }) => theme.breakpoints.md}) {
+    gap: 0.75rem;
+    & > button { flex: 1 1 140px; }
+  }
 `;
 
 export const PrimaryButton = styled.button`
@@ -104,6 +170,13 @@ export const PrimaryButton = styled.button`
 
   &:hover { background: ${({ theme }) => theme.colors.redBright}; transform: translateY(-2px); }
   &:active { transform: translateY(0); }
+
+  @media (max-width: ${({ theme }) => theme.breakpoints.md}) {
+    min-height: 44px;
+    padding: 0.85rem 1.25rem;
+    font-size: 0.66rem;
+    letter-spacing: 0.2em;
+  }
 `;
 
 export const GhostButton = styled.button`
@@ -119,98 +192,21 @@ export const GhostButton = styled.button`
   transition: all ${({ theme }) => theme.transitions.fast};
 
   &:hover { color: ${({ theme }) => theme.colors.text}; border-color: ${({ theme }) => theme.colors.textMuted}; }
-`;
-
-export const HeroRight = styled.div`
-  height: 100%;
-  overflow: hidden;
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-  padding: 8px;
-  position: relative;
-
-  /* Fade to transparent so the canvas shows at the edges */
-  &::before,
-  &::after {
-    content: '';
-    position: absolute;
-    left: 0;
-    right: 0;
-    z-index: 2;
-    pointer-events: none;
-  }
-
-  &::before {
-    top: 0;
-    height: 100px;
-    background: linear-gradient(to bottom, ${({ theme }) => theme.colors.black}, transparent);
-  }
-
-  &::after {
-    bottom: 0;
-    height: 100px;
-    background: linear-gradient(to top, ${({ theme }) => theme.colors.black}, transparent);
-  }
 
   @media (max-width: ${({ theme }) => theme.breakpoints.md}) {
-    height: 50vw;
-    min-height: 280px;
+    min-height: 44px;
+    padding: 0.85rem 1.25rem;
+    font-size: 0.66rem;
+    letter-spacing: 0.2em;
   }
 `;
 
-export const ScrollColumn = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  will-change: transform;
-  backface-visibility: hidden;
-  animation: ${scrollUp} ${({ $duration }) => $duration}s linear infinite;
-  margin-top: ${({ $offset }) => $offset}px;
-
-  /* People who ask their device for less motion get a still hero */
-  @media (prefers-reduced-motion: reduce) {
-    animation: none;
-  }
-`;
-
-export const ScrollImageWrapper = styled.div`
-  width: 100%;
-  border-radius: 2px;
-  overflow: hidden;
-  flex-shrink: 0;
-  position: relative;
-`;
-
-export const ScrollPlaceholder = styled.div`
-  width: 100%;
-  aspect-ratio: ${({ $ratio }) => $ratio || '3 / 4'};
-  background: ${({ theme }) => theme.colors.surface2};
-  position: relative;
-  overflow: hidden;
-
-  &::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(
-      160deg,
-      ${({ theme }) => theme.colors.surface3} 0%,
-      ${({ theme }) => theme.colors.surface2} 50%,
-      ${({ theme }) => theme.colors.surface3} 100%
-    );
-  }
-`;
-
-export const ScrollImage = styled.img`
-  position: absolute;
-  inset: 0;
-  width: 100%;
+// The right half is left open so the background shows through. It is only a grid cell.
+export const HeroRight = styled.div`
   height: 100%;
-  object-fit: cover;
-  display: block;
-  opacity: 0;
-  transition: opacity 0.5s ease;
+  position: relative;
 
-  &.loaded { opacity: 1; }
+  @media (max-width: ${({ theme }) => theme.breakpoints.md}) {
+    display: none;
+  }
 `;
