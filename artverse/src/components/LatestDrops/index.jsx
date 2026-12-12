@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react';
-import ArtworkCard from '../ArtworkCard';
-import useWindowWidth from '../../hooks/useWindowWidth';
+import BalancedGrid from '../BalancedGrid';
 import { fetchLatest } from '../../api';
 import {
   DropsSection,
@@ -8,20 +7,11 @@ import {
   SectionEyebrow,
   SectionTitle,
   SectionSub,
-  MasonryGrid,
 } from './styledComponents';
-
-const getColumnCount = (windowWidth) => {
-  if (windowWidth >= 1024) return 6;
-  if (windowWidth >= 768)  return 4;
-  if (windowWidth >= 480)  return 3;
-  return 2;
-};
 
 const LatestDrops = () => {
   const [artworks, setArtworks] = useState([]);
   const [loading,  setLoading]  = useState(true);
-  const windowWidth = useWindowWidth();
 
   useEffect(() => {
     const load = async () => {
@@ -39,8 +29,6 @@ const LatestDrops = () => {
 
   if (loading || artworks.length === 0) return null;
 
-  const cols = getColumnCount(windowWidth);
-
   return (
     <DropsSection>
       <SectionHeader>
@@ -50,11 +38,7 @@ const LatestDrops = () => {
         </div>
       </SectionHeader>
 
-      <MasonryGrid $cols={cols}>
-        {artworks.map((artwork) => (
-          <ArtworkCard key={artwork._id} artwork={artwork} />
-        ))}
-      </MasonryGrid>
+      <BalancedGrid artworks={artworks} />
     </DropsSection>
   );
 };

@@ -13,6 +13,13 @@ export const CardWrapper = styled.div`
   margin-left: auto;
   margin-right: auto;
 
+  /* Inside the balanced grid the tile sets the size and the position */
+  ${({ $fill }) => $fill && `
+    max-width: none;
+    height: 100%;
+    margin: 0;
+  `}
+
   &:hover img { transform: scale(1.03); }
   &:hover video { transform: scale(1.03); }
   &:hover [data-overlay] { opacity: 1; }
@@ -23,7 +30,7 @@ export const CardImage = styled.img`
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: fill;
+  object-fit: ${({ $cover }) => ($cover ? 'cover' : 'fill')};
   display: block;
   border-radius: 12px;
   background: ${({ theme }) => theme.colors.surface2};

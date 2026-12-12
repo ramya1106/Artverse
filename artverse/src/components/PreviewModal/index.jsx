@@ -40,8 +40,9 @@ import {
 import { DEVICES, FILTER_CATEGORIES } from '../../data/artworks';
 import { getSavedPayment, savePayment, forgetPayment } from '../../utils/purchases';
 
-// Used only until the real prices arrive from the backend (PRICE_MAP in backend/index.js).
-// The backend is the source of truth, change prices there.
+// Used only until the real prices arrive from the backend (PRICE_MAP in backend/index.js). The backend is the
+// source of truth, change prices there (PREMIUM_PRICE_RUPEES). This copy only tells the page that Premium is a paid
+// artwork, its amount is never shown (see pricingLoaded).
 const PRICE_MAP = {
   'Epic':           0,
   'Top':            0,
@@ -53,11 +54,12 @@ const PRICE_MAP = {
 let pricingCache = null;
 const usePricing = () => {
   const [pricing, setPricing] = useState(pricingCache || PRICE_MAP);
+  const [loaded, setLoaded] = useState(!!pricingCache);
   useEffect(() => {
     if (pricingCache) return;
-    fetchPricing().then((p) => { pricingCache = p; setPricing(p); }).catch(() => {});
+    fetchPricing().then((p) => { pricingCache = p; setPricing(p); setLoaded(true); }).catch(() => {});
   }, []);
-  return pricing;
+  return { pricing, loaded };
 };
 
 // Loads Razorpay's checkout script the first time it is needed
@@ -148,7 +150,7 @@ const PreviewModal = ({ artwork, onClose, adminMode = false, onCategoryChange, o
   // Set when this browser paid for the artwork earlier. Only a hint, the backend checks it again.
   const [paymentId,   setPaymentId]   = useState(() => getSavedPayment(artwork._id));
 
-  const pricing = usePricing();
+  const { pricing, loaded: pricingLoaded } = usePricing();
 
   // Admin only state
   const [stats,        setStats]        = useState(null); // { totalPurchases, totalDownloads }
@@ -266,17 +268,27 @@ const PreviewModal = ({ artwork, onClose, adminMode = false, onCategoryChange, o
           order_id:    order.id,
           theme:       { color: '#c0392b' },
           handler: async (response) => {
-            // 3. The backend checks the signature. Never trust the popup result alone.
+            // The popup can fail once and then succeed on a retry, so an old "Payment failed." is cleared
+            setError(null);
+            // 3. The backend checks the signature. Never trust the popup result alone. Checking the same payment
+            //    again is safe (the backend never counts it twice), so a dropped connection or a server error is
+            //    tried a few times. A "no" from the backend (a 4xx answer) is final.
             let verified;
-            try {
-              verified = await verifyRazorpayPayment({
-                razorpay_order_id:   response.razorpay_order_id,
-                razorpay_payment_id: response.razorpay_payment_id,
-                razorpay_signature:  response.razorpay_signature,
-              });
-            } catch {
-              reject(new Error('Payment verification failed.'));
-              return;
+            for (let attempt = 1; !verified; attempt++) {
+              try {
+                verified = await verifyRazorpayPayment({
+                  razorpay_order_id:   response.razorpay_order_id,
+                  razorpay_payment_id: response.razorpay_payment_id,
+                  razorpay_signature:  response.razorpay_signature,
+                });
+              } catch (err) {
+                const final = (err.status && err.status < 500) || attempt >= 3;
+                if (final) {
+                  reject(new Error(`Payment verification failed. If money was deducted, it will be confirmed automatically. Payment reference: ${response.razorpay_payment_id}`));
+                  return;
+                }
+                await new Promise((wait) => setTimeout(wait, 1500 * attempt));
+              }
             }
 
             // The payment is saved before the download starts. If the download fails, the button
@@ -484,7 +496,8 @@ const PreviewModal = ({ artwork, onClose, adminMode = false, onCategoryChange, o
                     <rect x="2" y="11" width="20" height="11" rx="2" ry="2"/>
                     <path d="M7 11V7a5 5 0 0110 0v4"/>
                   </svg>
-                  Pay ₹{price} &amp; Download
+                  {/* The amount is shown only once the server has said what it is, never from a built in number */}
+                  Pay{pricingLoaded ? ` ₹${price}` : ''} &amp; Download
                 </>
               ) : (
                 <>

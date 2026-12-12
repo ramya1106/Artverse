@@ -10,8 +10,8 @@ import { useEffect, useRef } from 'react';
 import { useTheme } from 'styled-components';
 import { BackgroundLayer, BackgroundCanvas } from './styledComponents';
 
-const BASE_IMAGE_URL   = 'https://res.cloudinary.com/dn9sdbv1o/image/upload/v1796451340/Gemini_Generated_Image_pvk5qgpvk5qgpvk5_abfd2q.png';
-const REVEAL_IMAGE_URL = 'https://res.cloudinary.com/dn9sdbv1o/image/upload/v1796451340/Gemini_Generated_Image_6do9h86do9h86do9_yr600d.png';
+const BASE_IMAGE_URL   = 'https://res.cloudinary.com/bjcqidcr/image/upload/v1797057521/artverse-6b1c3815f9ba8d5773cfa76d.png';
+const REVEAL_IMAGE_URL = 'https://res.cloudinary.com/bjcqidcr/image/upload/v1797057521/artverse-6b1c3a9df9ba8d5773cfa773.png';
 
 const MOBILE_MAX_WIDTH = 768;   // same as the theme's md breakpoint
 const MAX_DPR          = 1.5;

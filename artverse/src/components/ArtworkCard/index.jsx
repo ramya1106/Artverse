@@ -31,8 +31,9 @@ const DownloadIcon = () => (
 );
 
 // Holds the image or video. The padding-bottom trick reserves the right height before the
-// file loads, so the grid does not jump around.
-const CardFrame = ({ artwork, stats, onClick }) => {
+// file loads, so the grid does not jump around. With fill the balanced grid has already given the
+// card its exact box, so the frame simply fills it (and the picture is covered, never stretched).
+const CardFrame = ({ artwork, stats, onClick, fill }) => {
   const [loaded, setLoaded] = useState(false);
 
   const aspectPct = artwork.height && artwork.width
@@ -43,7 +44,9 @@ const CardFrame = ({ artwork, stats, onClick }) => {
 
   return (
     <div
-      style={{ position: 'relative', width: '100%', paddingBottom: aspectPct, cursor: 'pointer' }}
+      style={fill
+        ? { position: 'relative', width: '100%', height: '100%', cursor: 'pointer' }
+        : { position: 'relative', width: '100%', paddingBottom: aspectPct, cursor: 'pointer' }}
       onClick={onClick}
     >
       <CardImagePlaceholder style={{ opacity: loaded ? 0 : 1 }} />
@@ -67,6 +70,7 @@ const CardFrame = ({ artwork, stats, onClick }) => {
           src={artwork.imageURL}
           alt={artwork.category}
           className={loaded ? 'loaded' : ''}
+          $cover={fill}
           onLoad={() => setLoaded(true)}
           onContextMenu={blockContext}
           draggable={false}
@@ -84,7 +88,7 @@ const CardFrame = ({ artwork, stats, onClick }) => {
   );
 };
 
-const ArtworkCard = ({ artwork, onSelect }) => {
+const ArtworkCard = ({ artwork, onSelect, fill = false }) => {
   const [modalOpen, setModalOpen] = useState(false);
   // The numbers come from the server with the artwork. After a view or a download the server answers with
   // the new number and it is shown here, so the card does not have to be reloaded.
@@ -99,10 +103,11 @@ const ArtworkCard = ({ artwork, onSelect }) => {
 
   return (
     <>
-      <CardWrapper onContextMenu={blockContext}>
+      <CardWrapper onContextMenu={blockContext} $fill={fill}>
         <CardFrame
           artwork={artwork}
           stats={stats}
+          fill={fill}
           onClick={() => (onSelect ? onSelect(artwork) : setModalOpen(true))}
         />
       </CardWrapper>

@@ -20,14 +20,22 @@ import { media, assetsToDestroy } from "./media.js";
 import { receiveUpload, describeUploadError } from "./uploads.js";
 import { istDay, visitorKeyFor, viewerKeyFor, tooManyViewsAdded, tooManyLinkRequests, tooManyViewRequests, tooManyArtworkViewRequests, looksLikeBot } from "./visitors.js";
 import { InputError, normalizeKeywords, normalizeTitle, buildSearchFilter, MAX_SEARCH_LENGTH } from "./keywords.js";
+import { parsePrice, toPaise, razorpayMode, checkoutSignatureValid, webhookSignatureValid, paymentMatchesRecord, recordCapturedPayment } from "./payments.js";
 
 dotenv.config();
 
 // Razorpay
+// RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET decide Test or Live Mode (rzp_test_... or rzp_live_...). The secret
+// stays on this server, only the key id is ever sent to the browser.
 const razorpay = new Razorpay({
   key_id:     process.env.RAZORPAY_KEY_ID,
   key_secret: process.env.RAZORPAY_KEY_SECRET,
 });
+const RAZORPAY_MODE = razorpayMode(process.env.RAZORPAY_KEY_ID);
+console.log(`Razorpay mode: ${RAZORPAY_MODE.toUpperCase()}`); // only the mode, never the key
+if (RAZORPAY_MODE === "unknown") console.warn("RAZORPAY_KEY_ID does not start with rzp_test_ or rzp_live_. Check the key.");
+if (process.env.NODE_ENV === "production" && RAZORPAY_MODE === "test") console.warn("NODE_ENV is production but Razorpay is in TEST mode.");
+if (!process.env.RAZORPAY_WEBHOOK_SECRET) console.warn("RAZORPAY_WEBHOOK_SECRET is not set, so the webhook is switched off. A payment whose browser never reached /payment/verify will not be recorded, and refunds are only picked up when the admin revenue page is opened.");
 
 // MongoDB
 const connectDB = async () => {
@@ -93,18 +101,13 @@ const DEVICES    = ["Mobile", "Desktop"];
 const CATEGORIES = ["Top", "Premium", "Live Wallpapers"];
 
 // Prices live here on the server so a user can never choose their own price. Prices are in rupees and
-// 0 means free. Only Premium costs money. Change the price with PREMIUM_PRICE_RUPEES in .env (for
-// example 100), no code change is needed. Viewing an artwork is always free, the price is only asked
-// for when the original is downloaded.
-const parsePrice = (value) => {
-  if (value === undefined || value === "") return 1; // the test price until it is set in .env
-  const price = Number(value);
-  if (!Number.isFinite(price) || price < 0) throw new Error(`PREMIUM_PRICE_RUPEES must be a number of rupees, 0 or more. It is "${value}".`);
-  return price;
-};
+// 0 means free. Only Premium costs money. Change the price with PREMIUM_PRICE_RUPEES in the environment (for
+// example 100), no code change is needed. If it is not set the price is Rs 1 (the first live payment test), see
+// parsePrice in payments.js. Viewing an artwork is always free, the price is only asked for when the original is downloaded.
 const PRICE_MAP = { Epic: 0, Top: 0, Premium: parsePrice(process.env.PREMIUM_PRICE_RUPEES), "Live Wallpapers": 0 };
 const getPriceRupees = (category) => PRICE_MAP[category] ?? 0;
 // Live Wallpapers are always free. (A video that should be sold is uploaded as Premium.)
+console.log(`Premium price: Rs ${PRICE_MAP.Premium}${process.env.PREMIUM_PRICE_RUPEES === undefined || process.env.PREMIUM_PRICE_RUPEES === "" ? " (PREMIUM_PRICE_RUPEES is not set, using the default)" : ""}`);
 if (PRICE_MAP["Live Wallpapers"] > 0) console.warn("Live Wallpapers has a price, but free videos cannot be sold. Upload the video as Premium.");
 
 const downloadSchema = new mongoose.Schema(
@@ -699,7 +702,7 @@ app.post("/artverse/payment/order", async (req, res) => {
     const priceRupees = getPriceRupees(artwork.category);
     if (priceRupees <= 0)
       return res.status(400).json({ error: isPremiumCategory(artwork.category) ? "This artwork is not for sale right now" : "This artwork is free" });
-    const amount = Math.round(priceRupees * 100); // Razorpay wants paise
+    const amount = toPaise(priceRupees); // Razorpay wants paise
 
     const order = await razorpay.orders.create({
       amount,
@@ -735,12 +738,7 @@ app.post("/artverse/payment/verify", async (req, res) => {
   if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature)
     return res.status(400).json({ error: "Missing payment verification fields" });
 
-  const expected = crypto
-    .createHmac("sha256", process.env.RAZORPAY_KEY_SECRET)
-    .update(`${razorpay_order_id}|${razorpay_payment_id}`)
-    .digest("hex");
-
-  if (!safeEqual(expected, razorpay_signature))
+  if (!checkoutSignatureValid(process.env.RAZORPAY_KEY_SECRET, razorpay_order_id, razorpay_payment_id, razorpay_signature))
     return res.status(400).json({ error: "Invalid payment signature" });
 
   try {
@@ -753,7 +751,7 @@ app.post("/artverse/payment/verify", async (req, res) => {
 
     let rp = await razorpay.payments.fetch(razorpay_payment_id);
     // The amount is compared with what we saved, so a cheaper payment can't unlock a dearer artwork.
-    if (rp.order_id !== razorpay_order_id || rp.amount !== record.amount)
+    if (rp.order_id !== razorpay_order_id || !paymentMatchesRecord(rp, record))
       return res.status(400).json({ error: "Payment does not match the order" });
 
     if (rp.status === "authorized") {
@@ -833,15 +831,19 @@ const syncRefunds = async () => {
 };
 
 // POST /artverse/payment/webhook
-// Set this up in the Razorpay dashboard under Webhooks, with the events payment.captured,
-// payment.failed, refund.created and refund.processed. The secret goes in RAZORPAY_WEBHOOK_SECRET.
+// Set this up in the Razorpay dashboard under Webhooks (Test Mode and Live Mode each have their own), with the
+// events payment.captured, payment.failed, refund.created, refund.processed (and refund.failed, refund.speed_changed
+// if you like). The webhook secret goes in RAZORPAY_WEBHOOK_SECRET.
+//   payment.captured  records the payment as paid if the browser never reached /payment/verify, then checks refunds
+//   payment.failed    marks a still unpaid order as failed (a later successful retry can still make it paid)
+//   refund.*          refreshes the refund state from Razorpay
+// Every event is safe to receive again: each step only moves an order forward, never twice.
 app.post("/artverse/payment/webhook", async (req, res) => {
   const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
   if (!secret) return res.status(503).json({ error: "Webhook not configured" });
 
   const signature = req.headers["x-razorpay-signature"];
-  const expected  = crypto.createHmac("sha256", secret).update(req.rawBody || "").digest("hex");
-  if (!signature || !safeEqual(expected, signature))
+  if (!webhookSignatureValid(secret, req.rawBody, signature))
     return res.status(400).json({ error: "Invalid webhook signature" });
 
   try {
@@ -851,7 +853,11 @@ app.post("/artverse/payment/webhook", async (req, res) => {
       if (event === "payment.failed") {
         const orderId = payload.payment.entity.order_id;
         await Payment.updateOne({ razorpayOrderId: orderId, status: "created" }, { status: "failed" });
-      } else if (["payment.captured", "refund.created", "refund.processed", "refund.speed_changed"].includes(event)) {
+      } else if (event === "payment.captured") {
+        const outcome = await recordCapturedPayment(Payment, payload.payment.entity);
+        if (outcome === "mismatch" || outcome === "unknown-order") console.warn(`Webhook payment.captured ${paymentId} was not recorded: ${outcome}`);
+        await syncPayment(paymentId);
+      } else if (["refund.created", "refund.processed", "refund.failed", "refund.speed_changed"].includes(event)) {
         await syncPayment(paymentId);
       }
     }

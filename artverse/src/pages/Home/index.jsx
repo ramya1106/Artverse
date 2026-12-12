@@ -182,7 +182,7 @@ const Home = () => {
               <SocialLink href={TWITTER_URL} target="_blank" rel="noopener noreferrer" title="X / Twitter">
                 <XIcon />
               </SocialLink>
-              <SocialLink href="https://youtube.com" target="_blank" rel="noopener noreferrer" title="YouTube">
+              <SocialLink href="https://youtube.com/@artverseai-s5f?si=otVCvgd_5z5Orqkg" target="_blank" rel="noopener noreferrer" title="YouTube">
                 <YoutubeIcon />
               </SocialLink>
               <SocialLink href={KOFI_URL} target="_blank" rel="noopener noreferrer" title="Support on Ko-fi">

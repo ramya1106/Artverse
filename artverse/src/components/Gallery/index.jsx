@@ -1,7 +1,6 @@
 import { useState, useEffect } from 'react';
-import ArtworkCard from '../ArtworkCard';
+import BalancedGrid from '../BalancedGrid';
 import PreviewModal from '../PreviewModal';
-import useWindowWidth from '../../hooks/useWindowWidth';
 import { fetchArtworks } from '../../api';
 import { ITEMS_PER_PAGE } from '../../data/artworks';
 import {
@@ -35,15 +34,6 @@ const LoadingSkeleton = () => {
   );
 };
 
-// Number of masonry columns for the screen width (6 on a laptop)
-const getColumnCount = (windowWidth) => {
-  if (windowWidth >= 1600)      return 7;
-  if (windowWidth >= 1024)      return 6;
-  if (windowWidth >= 768)       return 4;
-  if (windowWidth >= 480)       return 3;
-  return 2;
-};
-
 // With adminMode the gallery is the same, but clicking a card opens the admin version of the
 // preview modal (stats, edit category, delete) instead of the visitor one.
 //
@@ -55,7 +45,6 @@ const Gallery = ({ device, selectedCategory, searchQuery = '', currentPage, onTo
   const [loading,  setLoading]  = useState(true);
   const [error,    setError]    = useState(null);
   const [reload,   setReload]   = useState(0); // raised to load the same page again (after an admin edit)
-  const windowWidth = useWindowWidth();
 
   useEffect(() => {
     // An answer that comes late, after the filters changed again, must not replace the newer one
@@ -87,8 +76,6 @@ const Gallery = ({ device, selectedCategory, searchQuery = '', currentPage, onTo
   };
 
   const handleDeleted = () => setReload((n) => n + 1);
-
-  const cols = getColumnCount(windowWidth);
 
   if (artworks === null && loading) return <GalleryWrapper><LoadingSkeleton /></GalleryWrapper>;
 
@@ -124,15 +111,7 @@ const Gallery = ({ device, selectedCategory, searchQuery = '', currentPage, onTo
   return (
     <GalleryWrapper>
       <Busy $busy={loading}>
-        <GalleryMasonry $cols={cols}>
-          {(artworks || []).map((artwork) => (
-            <ArtworkCard
-              key={artwork._id}
-              artwork={artwork}
-              onSelect={adminMode ? setSelected : undefined}
-            />
-          ))}
-        </GalleryMasonry>
+        <BalancedGrid artworks={artworks || []} onSelect={adminMode ? setSelected : undefined} />
       </Busy>
       {adminMode && selected && (
         <PreviewModal
