@@ -1,0 +1,19 @@
+// The navbar for the information pages. It looks the same as the home page navbar, its links lead back to
+// the home page sections. (The home page keeps its own navbar, whose links scroll.)
+import { Link } from 'react-router-dom';
+import { Navbar, NavLogo, NavLinks, NavLink, NavCta } from './styledComponents';
+import { INSTAGRAM_URL } from '../../data/site';
+
+const SiteNavbar = () => (
+  <Navbar>
+    <NavLogo as={Link} to="/">ART<span>V</span>ERSE</NavLogo>
+    <NavLinks>
+      <NavLink as={Link} to="/#gallery-section">Gallery</NavLink>
+      <NavLink as={Link} to="/#latest-drops">Drops</NavLink>
+      <NavLink as={Link} to="/about">About</NavLink>
+      <NavCta href={INSTAGRAM_URL} target="_blank" rel="noopener noreferrer">Instagram</NavCta>
+    </NavLinks>
+  </Navbar>
+);
+
+export default SiteNavbar;
