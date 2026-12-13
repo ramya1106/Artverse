@@ -1,23 +1,154 @@
-import styled, { keyframes } from 'styled-components';
+import styled, { keyframes, css } from 'styled-components';
 
 const fadeUp = keyframes`
   from { opacity: 0; transform: translateY(20px); }
   to   { opacity: 1; transform: translateY(0); }
 `;
 
+const blink = keyframes`
+  0%, 50% { opacity: 1; }
+  51%, 100% { opacity: 0; }
+`;
+
+// Two columns on desktop: sign-in form on the left, character on the right.
+// On small screens they stack (character on top, shorter) so nothing is cropped.
 export const LoginPage = styled.div`
+  position: relative;
+  z-index: 1;
   min-height: 100vh;
-  background: ${({ theme }) => theme.colors.black};
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   align-items: center;
-  justify-content: center;
-  padding: ${({ theme }) => theme.navHeight} 1.5rem 1.5rem;
+  gap: 2rem;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: calc(${({ theme }) => theme.navHeight} + 1.5rem) 2rem 2rem;
+
+  @media (max-width: ${({ theme }) => theme.breakpoints.md}) {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: center;
+    gap: 1.25rem;
+    padding: calc(${({ theme }) => theme.navHeight} + 1rem) 1.25rem 1.5rem;
+  }
 `;
 
 export const LoginCard = styled.div`
   width: 100%;
   max-width: 400px;
+  justify-self: center;
   animation: ${fadeUp} 0.6s ${({ theme }) => theme.transitions.smooth} both;
+  transition: opacity 0.5s ease;
+  opacity: ${({ $dimmed }) => ($dimmed ? 0.35 : 1)};
+  pointer-events: ${({ $dimmed }) => ($dimmed ? 'none' : 'auto')};
+
+  @media (max-width: ${({ theme }) => theme.breakpoints.md}) {
+    order: 2;
+  }
+`;
+
+// Right-hand side: glow + character + welcome caption
+export const CharacterPanel = styled.div`
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  animation: ${fadeUp} 0.8s ${({ theme }) => theme.transitions.smooth} 0.1s both;
+
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 4% 6%;
+    background: radial-gradient(
+      ellipse at 50% 55%,
+      rgba(192, 57, 43, 0.32) 0%,
+      rgba(122, 31, 22, 0.16) 40%,
+      transparent 70%
+    );
+    filter: blur(18px);
+    pointer-events: none;
+  }
+
+  @media (max-width: ${({ theme }) => theme.breakpoints.md}) {
+    order: 1;
+  }
+`;
+
+// The still image decides the size; the video sits exactly on top of it
+export const CharacterFrame = styled.div`
+  position: relative;
+  display: flex;
+  justify-content: center;
+  max-width: 100%;
+  min-height: 220px;
+  background: #000; /* same black as the image and video, so there is no visible box */
+  overflow: hidden;
+  /* Soft edges: the picture fades into the page instead of ending in a hard rectangle */
+  -webkit-mask-image:
+    linear-gradient(to right, transparent, #000 12%, #000 88%, transparent),
+    linear-gradient(to bottom, transparent, #000 10%, #000 90%, transparent);
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(to right, transparent, #000 12%, #000 88%, transparent),
+    linear-gradient(to bottom, transparent, #000 10%, #000 90%, transparent);
+  mask-composite: intersect;
+`;
+
+const mediaBase = css`
+  display: block;
+  max-width: 100%;
+  max-height: min(72vh, 680px);
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  transition: opacity 0.35s ease;
+
+  @media (max-width: ${({ theme }) => theme.breakpoints.md}) {
+    max-height: 34vh;
+  }
+`;
+
+export const CharacterStill = styled.img`
+  ${mediaBase}
+  opacity: ${({ $visible }) => ($visible ? 1 : 0)};
+`;
+
+export const CharacterVideo = styled.video`
+  ${mediaBase}
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  opacity: ${({ $visible }) => ($visible ? 1 : 0)};
+  pointer-events: none;
+`;
+
+// Welcome message, typed in after a successful sign-in
+export const WelcomeCaption = styled.p`
+  position: relative;
+  margin-top: 1rem;
+  text-align: center;
+  font-family: ${({ theme }) => theme.fonts.display};
+  font-size: clamp(1.3rem, 3.2vw, 2rem);
+  letter-spacing: 0.22em;
+  color: ${({ theme }) => theme.colors.text};
+  text-shadow: 0 0 18px rgba(192, 57, 43, 0.8);
+  min-height: 1.3em; /* space is kept so nothing jumps when typing starts */
+  pointer-events: none;
+
+  &::after {
+    content: '';
+    display: ${({ $typing }) => ($typing ? 'inline-block' : 'none')};
+    width: 2px;
+    height: 0.9em;
+    margin-left: 0.15em;
+    vertical-align: -0.08em;
+    background: ${({ theme }) => theme.colors.redBright};
+    animation: ${blink} 0.9s steps(1) infinite;
+  }
 `;
 
 export const LoginEyebrow = styled.span`

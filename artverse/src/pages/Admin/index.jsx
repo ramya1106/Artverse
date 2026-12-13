@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import AdminNav from '../../components/AdminNav';
 import LoginForm from '../../components/LoginForm';
@@ -67,14 +67,28 @@ const AdminDashboard = () => {
 // Shows the login page until the admin is signed in
 const Admin = () => {
   const { isAuthenticated, checking } = useAuth();
+  // The welcome animation only plays when the login screen was actually shown and then the
+  // sign-in succeeded. A session restored after a refresh goes straight to the dashboard.
+  const [sawLogin, setSawLogin] = useState(false);
+  const [welcomeDone, setWelcomeDone] = useState(false);
+  const finishWelcome = useCallback(() => setWelcomeDone(true), []);
+
+  useEffect(() => {
+    if (!checking && !isAuthenticated) {
+      setSawLogin(true);
+      setWelcomeDone(false);
+    }
+  }, [checking, isAuthenticated]);
 
   if (checking) return <AdminNav showLogout={false} />; // restoring saved session
 
-  if (!isAuthenticated) {
+  const welcoming = isAuthenticated && sawLogin && !welcomeDone;
+
+  if (!isAuthenticated || welcoming) {
     return (
       <>
         <AdminNav showLogout={false} />
-        <LoginForm />
+        <LoginForm celebrate={welcoming} onComplete={finishWelcome} />
       </>
     );
   }
