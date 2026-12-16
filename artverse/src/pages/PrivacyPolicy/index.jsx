@@ -28,7 +28,7 @@ const Email = () => (CONTACT_EMAIL
 
 const PrivacyPolicy = () => (
   <InfoPage
-    metaTitle="Privacy Policy — Artverse"
+    metaTitle="Privacy Policy - Artverse"
     metaDescription="How Artverse handles information: what is collected when you browse, download or buy artwork, which services we use, and your choices."
     eyebrow="Legal"
     title="Privacy Policy"

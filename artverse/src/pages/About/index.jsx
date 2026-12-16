@@ -5,7 +5,7 @@ import { TAGLINE, REDOWNLOAD_DAYS, INSTAGRAM_URL, TWITTER_URL, YOUTUBE_URL, KOFI
 
 const About = () => (
   <InfoPage
-    metaTitle="About Artverse — Premium Digital Art"
+    metaTitle="About Artverse - Premium Digital Art"
     metaDescription="Artverse is a digital art and wallpaper gallery with free and premium artwork for mobile and desktop."
     eyebrow="About"
     title="About Artverse"

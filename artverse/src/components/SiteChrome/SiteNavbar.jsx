@@ -3,10 +3,11 @@
 import { Link } from 'react-router-dom';
 import { Navbar, NavLogo, NavLinks, NavLink, NavCta } from './styledComponents';
 import { INSTAGRAM_URL } from '../../data/site';
+import LogoA from './LogoA';
 
 const SiteNavbar = () => (
   <Navbar>
-    <NavLogo as={Link} to="/">ART<span>V</span>ERSE</NavLogo>
+    <NavLogo as={Link} to="/"><LogoA />RT<span>V</span>ERSE</NavLogo>
     <NavLinks>
       <NavLink as={Link} to="/#gallery-section">Gallery</NavLink>
       <NavLink as={Link} to="/#latest-drops">Drops</NavLink>

@@ -7,6 +7,7 @@ import FilterBar   from '../../components/FilterBar';
 import Gallery     from '../../components/Gallery';
 import Pagination  from '../../components/Pagination';
 import SiteFooter  from '../../components/SiteChrome/SiteFooter';
+import LogoA       from '../../components/SiteChrome/LogoA';
 import { INSTAGRAM_URL } from '../../data/site';
 import { ITEMS_PER_PAGE, SUBCATEGORIES } from '../../data/artworks';
 import {
@@ -86,7 +87,7 @@ const Home = () => {
       {/* Navbar */}
       <Navbar>
         <NavLogo onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>
-          ART<span>V</span>ERSE
+          <LogoA />RT<span>V</span>ERSE
         </NavLogo>
         <NavLinks>
           <NavLink as="button" onClick={() => scrollTo('gallery-section')}>Gallery</NavLink>

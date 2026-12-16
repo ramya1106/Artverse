@@ -1,4 +1,5 @@
 import { useAuth } from '../../context/AuthContext';
+import LogoA from '../SiteChrome/LogoA';
 import { NavBar, NavLogo, NavBadge, LogoutButton } from './styledComponents';
 
 const AdminNav = ({ showLogout = false }) => {
@@ -7,7 +8,7 @@ const AdminNav = ({ showLogout = false }) => {
   return (
     <NavBar>
       <NavLogo>
-        ART<span>V</span>ERSE
+        <LogoA />RT<span>V</span>ERSE
         <NavBadge>Admin</NavBadge>
       </NavLogo>
       {showLogout && (

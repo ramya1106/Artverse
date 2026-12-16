@@ -28,7 +28,7 @@ const Email = () => (CONTACT_EMAIL
 
 const Terms = () => (
   <InfoPage
-    metaTitle="Terms & Conditions — Artverse"
+    metaTitle="Terms & Conditions - Artverse"
     metaDescription="The terms for using Artverse: free and premium artwork, payments, the 30-day download access, permitted use, copyright and content removal."
     eyebrow="Legal"
     title="Terms &amp; Conditions"
