@@ -16,6 +16,7 @@ import About from './pages/About';
 import Contact from './pages/Contact';
 import PrivacyPolicy from './pages/PrivacyPolicy';
 import Terms from './pages/Terms';
+import SeasonalTheme from './themes/SeasonalTheme';
 
 // A new page opens at its top. A link with #section is left to the home page, which scrolls to it.
 const ScrollToTop = () => {
@@ -50,6 +51,7 @@ const App = () => (
       <AuthProvider>
         <PricingProvider>
         <RegionGate>
+        <SeasonalTheme />
         <Routes>
           <Route path="/"      element={<Home />}  />
           <Route path="/artwork/:ref" element={<ArtworkPage />} />

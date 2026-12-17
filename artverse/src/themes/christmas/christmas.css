@@ -1,0 +1,68 @@
+.xmas, .xmas * { pointer-events: none; }
+
+/* Snow piled on the navbar edge */
+.xmas-snow {
+  position: fixed; left: 0; right: 0; z-index: 1001;
+  top: calc(var(--xmas-nav) - 10px); height: 24px;
+  background: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20width%3D%27360%27%20height%3D%2724%27%3E%3Cpath%20fill%3D%27%23f4f7fb%27%20d%3D%27M0%208C18%207%2024%202%2045%203S72%2010%2096%209S125%201%20150%203S178%2011%20205%209S232%204%20252%205S285%2011%20306%208S340%206%20360%208V12C345%2016%20332%2012%20318%2013S292%2017%20275%2013S240%2012%20222%2015S190%2012%20170%2013S138%2017%20118%2013S82%2012%2066%2015S30%2011%2018%2013S5%2013%200%2012Z%27/%3E%3Cpath%20fill%3D%27none%27%20stroke%3D%27%23c5d3e6%27%20stroke-width%3D%271.5%27%20d%3D%27M0%2011C5%2012%2010%2012%2018%2012S48%2014%2066%2014S100%2012%20118%2012S150%2015%20170%2012S205%2014%20222%2014S258%2012%20275%2012S302%2016%20318%2012S350%2014%20360%2011%27/%3E%3Cpath%20fill%3D%27%23dce8f7%27%20opacity%3D%27.85%27%20d%3D%27M62%2013l3%209%203-9zM72%2013l2%205%202-5zM169%2012l2.5%208%202.5-8zM272%2012l3%2011%203-11zM283%2013l2%205%202-5z%27/%3E%3C/svg%3E") repeat-x left top / 360px 24px;
+  filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.5));
+}
+
+.xmas-sky {
+  --santa-h: 64px;
+  position: fixed; left: 0; right: 0; overflow: hidden; z-index: 1001;
+  height: var(--santa-h);
+  top: calc(var(--xmas-nav) - var(--santa-h) + 10px);
+}
+.xmas-santa {
+  position: absolute; left: 0; top: 0; height: 100%; width: auto; max-width: none;
+  animation: xmas-fly 18s linear infinite;
+}
+@keyframes xmas-fly {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100vw); }
+}
+
+/* Light snowfall. Each layer is one tile taller than the screen and slides down by one tile,
+   so the loop is seamless. To adjust: opacity = the 0.x values, speed = the seconds. */
+.xmas-fall {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 800;
+}
+.xmas-fall-far {
+  --tile: 300px;
+  background-image:
+    radial-gradient(circle 1.5px at 30px 40px, rgba(255,255,255,0.45) 60%, transparent),
+    radial-gradient(circle 1.5px at 120px 190px, rgba(255,255,255,0.45) 60%, transparent),
+    radial-gradient(circle 1.5px at 210px 80px, rgba(255,255,255,0.45) 60%, transparent),
+    radial-gradient(circle 1.5px at 260px 250px, rgba(255,255,255,0.45) 60%, transparent),
+    radial-gradient(circle 1.5px at 70px 270px, rgba(255,255,255,0.45) 60%, transparent),
+    radial-gradient(circle 1.5px at 175px 20px, rgba(255,255,255,0.45) 60%, transparent);
+  background-size: 300px 300px;
+  animation: xmas-snowfall 22s linear infinite;
+}
+.xmas-fall-near {
+  --tile: 450px;
+  background-image:
+    radial-gradient(circle 2.5px at 60px 100px, rgba(255,255,255,0.35) 60%, transparent),
+    radial-gradient(circle 2.5px at 250px 330px, rgba(255,255,255,0.35) 60%, transparent),
+    radial-gradient(circle 2.5px at 390px 60px, rgba(255,255,255,0.35) 60%, transparent),
+    radial-gradient(circle 2.5px at 160px 420px, rgba(255,255,255,0.35) 60%, transparent),
+    radial-gradient(circle 2.5px at 340px 210px, rgba(255,255,255,0.35) 60%, transparent);
+  background-size: 450px 450px;
+  animation: xmas-snowfall 18s linear infinite;
+}
+.xmas-fall { top: calc(-1 * var(--tile)); }
+@keyframes xmas-snowfall {
+  to { transform: translateY(var(--tile)); }
+}
+
+@media (max-width: 1024px) {
+  .xmas-sky { --santa-h: 52px; }
+}
+@media (max-width: 600px) {
+  .xmas-sky { --santa-h: 40px; }
+  .xmas-fall-near { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .xmas-sky, .xmas-fall { display: none; }
+}
