@@ -29,8 +29,20 @@ const FONT_FILE = fileURLToPath(new URL("./assets/fonts/Poppins-SemiBold.ttf", i
 sharp.cache(false);
 sharp.concurrency(2);
 
-// A picture with more pixels than this is refused. A decoded 100 megapixel picture needs hundreds of MB of memory.
-const MAX_PIXELS = 100_000_000;
+// WHERE THE "100 megapixels" LIMIT CAME FROM: this constant (it was a fixed 100_000_000) is passed to Sharp as limitInputPixels
+// everywhere a picture is opened. It is our own number, not Sharp's: Sharp's default is 268,402,689 pixels (16383 x 16383,
+// the largest size libvips/JPEG/WEBP can address). The limit exists because a file's size says little about its pixels: a
+// 50 MB PNG of flat colour can hold 1,000+ megapixels, and decoding that needs several GB of memory ("decompression bomb").
+// It is now configurable with MAX_IMAGE_MEGAPIXELS and can never be set above Sharp's own ceiling. See docs/NEW_FEATURES.md.
+export const SHARP_PIXEL_CEILING = 268_402_689;
+export const DEFAULT_MAX_MEGAPIXELS = 200; // measured, see docs/NEW_FEATURES.md "Ver 6.1 > Large images"
+export const resolveMaxPixels = (value) => {
+  const mp = Number(value);
+  if (value === undefined || value === "" || !Number.isFinite(mp) || mp < 1) return DEFAULT_MAX_MEGAPIXELS * 1e6;
+  return Math.min(Math.round(mp * 1e6), SHARP_PIXEL_CEILING);
+};
+export const MAX_PIXELS = resolveMaxPixels(process.env.MAX_IMAGE_MEGAPIXELS);
+export const MAX_MEGAPIXELS_LABEL = MAX_PIXELS === SHARP_PIXEL_CEILING ? "268" : String(Math.round(MAX_PIXELS / 1e6));
 const READABLE_FORMATS = ["jpeg", "png", "webp", "gif", "avif", "tiff"];
 
 // Reads the size of the original and checks that it really is an image (the file type sent by the
@@ -41,7 +53,7 @@ export const readImage = async (filePath) => {
   try {
     meta = await sharp(filePath, { failOn: "error", limitInputPixels: MAX_PIXELS }).metadata();
   } catch (err) {
-    if (/pixel limit/i.test(err.message)) throw new UploadError(413, "This image has too many pixels. The most is 100 megapixels.");
+    if (/pixel limit/i.test(err.message)) throw new UploadError(413, `This image is too large to process safely. The most is ${MAX_MEGAPIXELS_LABEL} megapixels (about ${Math.floor(Math.sqrt(MAX_PIXELS * 16 / 9))} x ${Math.floor(Math.sqrt(MAX_PIXELS * 9 / 16))} pixels for a 16:9 picture). Please resize it and upload again.`);
     throw new UploadError(415, "This file could not be read as an image. Use a JPG, PNG or WEBP file.");
   }
   if (!READABLE_FORMATS.includes(meta.format) || !meta.width || !meta.height)

@@ -4,6 +4,9 @@ import { Spinner, Label } from '../../styles/shared';
 import { DEVICES } from '../../data/artworks';
 import { MAX_TITLE_LENGTH } from '../../data/keywords';
 import KeywordPicker from '../KeywordPicker';
+import AiKeywords from './AiKeywords';
+import PriceFields from '../PriceFields';
+import { DEFAULT_PRICE_VALUE, priceValueError } from '../PriceFields/priceLogic';
 import { MAX_IMAGE_MB, MAX_VIDEO_MB, MAX_IMAGE_BYTES, MAX_VIDEO_BYTES, formatFileSize } from '../../data/uploadLimits';
 import {
   FormWrapper,
@@ -76,6 +79,7 @@ const UploadPost = () => {
   const [size,      setSize]      = useState(null); // { width, height } of the chosen file
   const [title,     setTitle]     = useState('');
   const [keywords,  setKeywords]  = useState([]); // optional
+  const [price,     setPrice]     = useState(DEFAULT_PRICE_VALUE); // default or custom Premium price
   const [dragging,  setDragging]  = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error,     setError]     = useState(null);
@@ -132,15 +136,18 @@ const UploadPost = () => {
     setSize(null);
     setTitle('');
     setKeywords([]);
+    setPrice(DEFAULT_PRICE_VALUE);
     if (inputRef.current) inputRef.current.value = '';
   };
 
   const handleSubmit = async () => {
     if (!file) return;
+    const priceProblem = category === 'Premium' ? priceValueError(price) : null;
+    if (priceProblem) { setError(priceProblem); return; }
     setUploading(true);
     setError(null);
     try {
-      await uploadArtwork(file, { category, device, title: title.trim(), keywords, ...(isVideo && size ? size : {}) });
+      await uploadArtwork(file, { category, device, title: title.trim(), keywords, ...(isVideo && size ? size : {}), ...(category === 'Premium' && price.mode === 'custom' ? { price } : {}) });
       setSuccess(true);
     } catch (err) {
       setError(err.message);
@@ -243,7 +250,16 @@ const UploadPost = () => {
         />
       </FormGroup>
 
+      {/* AI suggestions are for pictures only. Videos keep the form exactly as it was. */}
+      {!isVideo && (
+        <AiKeywords
+          file={file} size={size} keywords={keywords} onKeywordsChange={setKeywords}
+          title={title} onTitleSuggested={setTitle} disabled={uploading}
+        />
+      )}
       <KeywordPicker value={keywords} onChange={setKeywords} disabled={uploading} />
+
+      {category === 'Premium' && <PriceFields value={price} onChange={setPrice} disabled={uploading} idPrefix="upload-price" />}
 
       {error && (
         <p style={{ color: '#e74c3c', fontSize: '0.7rem', marginBottom: '1rem', letterSpacing: '0.05em' }}>

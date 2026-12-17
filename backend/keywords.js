@@ -8,7 +8,7 @@
 // device (main category), the category (subcategory), a keyword, or a keyword's alias or group.
 // So "tony stark" finds Iron Man, "mcqueen" finds Cars, and "marvel" finds every Marvel keyword.
 
-export const MAX_KEYWORDS = 20;
+export const MAX_KEYWORDS = 30;
 export const MAX_KEYWORD_LENGTH = 40;
 export const MAX_TITLE_LENGTH = 100;
 export const MAX_SEARCH_LENGTH = 80;

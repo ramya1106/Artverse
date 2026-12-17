@@ -11,6 +11,6 @@ export const KEYWORD_GROUPS = [
 ];
 
 // Same limits as the backend checks
-export const MAX_KEYWORDS = 20;
+export const MAX_KEYWORDS = 30;
 export const MAX_KEYWORD_LENGTH = 40;
 export const MAX_TITLE_LENGTH = 100;

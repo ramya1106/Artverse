@@ -261,3 +261,50 @@ export const TextInput = styled.input`
   &::placeholder { color: ${({ theme }) => theme.colors.textDim}; }
   &:focus { border-color: ${({ theme }) => theme.colors.textMuted}; }
 `;
+
+// AI keywords (single upload)
+export const AiBox = styled.div`
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin-bottom: 0.9rem;
+`;
+export const AiButton = styled.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.75rem 1.1rem;
+  background: transparent;
+  border: 1px solid ${({ theme }) => theme.colors.red};
+  color: ${({ theme }) => theme.colors.text};
+  font-family: ${({ theme }) => theme.fonts.mono};
+  font-size: 0.6rem;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  border-radius: 1px;
+  cursor: pointer;
+  transition: background 0.2s ease;
+  &:hover:not(:disabled) { background: ${({ theme }) => theme.colors.redDim}; }
+  &:disabled { opacity: 0.5; cursor: not-allowed; }
+`;
+export const AiNote = styled.p`
+  font-family: ${({ theme }) => theme.fonts.mono};
+  font-size: 0.58rem;
+  line-height: 1.6;
+  letter-spacing: 0.05em;
+  color: ${({ theme }) => theme.colors.textMuted};
+`;
+export const AiError = styled(AiNote)`color: #e74c3c;`;
+export const UnsureRow = styled.div`display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem;`;
+export const UnsureChip = styled.button`
+  font-family: ${({ theme }) => theme.fonts.mono};
+  font-size: 0.58rem;
+  padding: 0.3rem 0.6rem;
+  background: transparent;
+  border: 1px dashed #c9a227;
+  color: #c9a227;
+  cursor: pointer;
+  border-radius: 1px;
+  &:disabled { opacity: 0.5; }
+`;

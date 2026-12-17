@@ -45,12 +45,14 @@ export const DashboardTitle = styled.h2`
 
 export const TabRow = styled.div`
   display: flex;
+  justify-content: center; /* the whole group of tabs is centred in its container */
+  flex-wrap: wrap;         /* on a narrow screen the tabs wrap onto a second centred row instead of overflowing */
   border-bottom: 1px solid ${({ theme }) => theme.colors.border};
   margin-bottom: 2.5rem;
 `;
 
 export const Tab = styled.button`
-  padding: 0.9rem 2rem;
+  padding: 0.9rem 1.1rem; /* five tabs have to fit the 680px column in one row on a desktop (they were 2rem each, which did not fit) */
   font-size: 0.62rem;
   letter-spacing: 0.25em;
   text-transform: uppercase;

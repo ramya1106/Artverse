@@ -68,7 +68,7 @@ const Terms = () => (
         <li>The preview of premium artwork carries an Artverse watermark. You may download a watermarked copy for free.</li>
         <li>Buying a piece gives you the right to download the clean copy (without the watermark) of that piece, for the period in section 5.</li>
         <li>
-          The price is set by Artverse, is in Indian rupees (₹), and is shown in the checkout before you pay. Prices can change.
+          The price is set by Artverse, depends on the country you are in (it is shown in Indian rupees (₹) in India and in your local currency where we offer one), and is shown in the checkout before you pay. Prices can change.
           The price you pay is the one shown at checkout for your purchase.
         </li>
       </List>

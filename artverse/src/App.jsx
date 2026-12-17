@@ -6,6 +6,9 @@ import { ThemeProvider } from 'styled-components';
 import { theme } from './styles/theme';
 import GlobalStyles from './styles/GlobalStyles';
 import { AuthProvider } from './context/AuthContext';
+import { PricingProvider, usePricing } from './context/PricingContext';
+import CountryGate, { GateLoading } from './components/CountryGate';
+import ArtworkPage from './pages/ArtworkPage';
 import AnimatedBackground from './components/AnimatedBackground';
 import Home  from './pages/Home';
 import Admin from './pages/Admin';
@@ -21,6 +24,18 @@ const ScrollToTop = () => {
   return null;
 };
 
+// The country prompt comes before everything a visitor sees, but only when the server could not detect the country.
+// The admin area never needs a region, so it is not held back. If the server cannot be reached the pages open as usual
+// (they show their own errors) instead of leaving the visitor on a blank screen.
+const RegionGate = ({ children }) => {
+  const { pathname } = useLocation();
+  const { loaded, failed, needsChoice } = usePricing();
+  if (pathname.startsWith('/admin')) return children;
+  if (!loaded && !failed) return <GateLoading />;
+  if (needsChoice) return <CountryGate />;
+  return children;
+};
+
 const App = () => (
   <BrowserRouter
     future={{
@@ -33,14 +48,19 @@ const App = () => (
       <ScrollToTop />
       <AnimatedBackground />
       <AuthProvider>
+        <PricingProvider>
+        <RegionGate>
         <Routes>
           <Route path="/"      element={<Home />}  />
+          <Route path="/artwork/:ref" element={<ArtworkPage />} />
           <Route path="/admin" element={<Admin />} />
           <Route path="/about"          element={<About />} />
           <Route path="/contact"        element={<Contact />} />
           <Route path="/privacy-policy" element={<PrivacyPolicy />} />
           <Route path="/terms"          element={<Terms />} />
         </Routes>
+        </RegionGate>
+        </PricingProvider>
       </AuthProvider>
     </ThemeProvider>
   </BrowserRouter>

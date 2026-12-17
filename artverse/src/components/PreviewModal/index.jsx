@@ -11,7 +11,6 @@ import {
   recordArtworkView,
   createRazorpayOrder,
   verifyRazorpayPayment,
-  fetchPricing,
   fetchArtworkStats,
   updateArtwork,
   deleteArtwork,
@@ -39,28 +38,10 @@ import {
 } from './styledComponents';
 import { DEVICES, FILTER_CATEGORIES } from '../../data/artworks';
 import { getSavedPayment, savePayment, forgetPayment } from '../../utils/purchases';
-
-// Used only until the real prices arrive from the backend (PRICE_MAP in backend/index.js). The backend is the
-// source of truth, change prices there (PREMIUM_PRICE_RUPEES). This copy only tells the page that Premium is a paid
-// artwork, its amount is never shown (see pricingLoaded).
-const PRICE_MAP = {
-  'Epic':           0,
-  'Top':            0,
-  'Premium':        1,
-  'Live Wallpapers': 0,
-};
-
-// Fetched once and reused, so opening more modals doesn't call the API again
-let pricingCache = null;
-const usePricing = () => {
-  const [pricing, setPricing] = useState(pricingCache || PRICE_MAP);
-  const [loaded, setLoaded] = useState(!!pricingCache);
-  useEffect(() => {
-    if (pricingCache) return;
-    fetchPricing().then((p) => { pricingCache = p; setPricing(p); setLoaded(true); }).catch(() => {});
-  }, []);
-  return { pricing, loaded };
-};
+import { usePricing, formatMoney } from '../../context/PricingContext';
+import ShareButton from '../ShareButton';
+import ArtworkPriceEditor from '../PriceFields/ArtworkPriceEditor';
+import { artworkUrl, copyText, shareLink } from '../../utils/shareLink';
 
 // Loads Razorpay's checkout script the first time it is needed
 const loadRazorpayScript = () =>
@@ -150,7 +131,11 @@ const PreviewModal = ({ artwork, onClose, adminMode = false, onCategoryChange, o
   // Set when this browser paid for the artwork earlier. Only a hint, the backend checks it again.
   const [paymentId,   setPaymentId]   = useState(() => getSavedPayment(artwork._id));
 
-  const { pricing, loaded: pricingLoaded } = usePricing();
+  // The price comes from the server for this visitor's region (see context/PricingContext.jsx)
+  const { loaded: pricingLoaded, priceOf, applyServerPrice } = usePricing();
+
+  // Set when checkout found that the price changed: the new price from the server replaces the one shown
+  const [changedPrice, setChangedPrice] = useState(null);
 
   // Admin only state
   const [stats,        setStats]        = useState(null); // { totalPurchases, totalDownloads }
@@ -162,6 +147,7 @@ const PreviewModal = ({ artwork, onClose, adminMode = false, onCategoryChange, o
   const [confirmOpen,  setConfirmOpen]  = useState(false);
   const [deleting,     setDeleting]     = useState(false);
   const [adminError,   setAdminError]   = useState(null);
+  const [linkNote,     setLinkNote]     = useState(null); // result of Copy Link / Share
 
   // Escape closes the confirm dialog first, then the modal
   useEscapeKey(confirmOpen && !deleting ? () => setConfirmOpen(false) : onClose);
@@ -194,8 +180,10 @@ const PreviewModal = ({ artwork, onClose, adminMode = false, onCategoryChange, o
   useEffect(() => { setNewCategory(artwork.category); }, [artwork.category]);
   useEffect(() => { setNewDevice(artwork.device); }, [artwork.device]);
 
-  const price   = pricing[artwork?.category] ?? 0;
-  const isPaid  = price > 0;
+  const shownPrice = priceOf(artwork); // this visitor's price for THIS artwork { amount, minor, currency, formatted } or null when free
+  const price = changedPrice ? { ...changedPrice, formatted: formatMoney(changedPrice.amount, changedPrice.currency, changedPrice.locale) } : shownPrice;
+  // Until the prices arrive Premium counts as paid (its amount is never shown before that), like before
+  const isPaid  = pricingLoaded ? !!price : artwork?.category === 'Premium';
   const isVideo = artwork?.mediaType === 'video';
 
   // Stops right click on the media
@@ -254,7 +242,19 @@ const PreviewModal = ({ artwork, onClose, adminMode = false, onCategoryChange, o
       if (!loaded) throw new Error('Payment gateway failed to load.');
 
       // 1. The backend creates the order and sets the price
-      const order = await createRazorpayOrder(artwork._id);
+      //    The price the visitor was shown is sent only so the server can say "the price changed" instead of
+      //    charging something else. It never sets the amount.
+      let order;
+      try {
+        order = await createRazorpayOrder(artwork._id, price ? { currency: price.currency, minor: price.minor } : undefined);
+      } catch (err) {
+        if (err.code === 'PRICE_CHANGED') {
+          applyServerPrice(err.body);
+          if (err.body?.price) setChangedPrice({ ...err.body.price, locale: err.body.region?.locale });
+          throw new Error('The price changed. The new price is shown on the button. Press it again to continue.');
+        }
+        throw err;
+      }
 
       // 2. Open the Razorpay popup. The promise finishes when the download is done, or fails if
       //    the user closes the popup or the payment fails.
@@ -355,6 +355,18 @@ const PreviewModal = ({ artwork, onClose, adminMode = false, onCategoryChange, o
     }
   };
 
+  // Copy the artwork's permanent link (the same one visitors can open, no login needed)
+  const handleCopyLink = async () => {
+    const url = artworkUrl(artwork);
+    setLinkNote((await copyText(url)) ? 'Link copied.' : `Copy this link: ${url}`);
+    setTimeout(() => setLinkNote(null), 4000);
+  };
+  // On phones this opens the share sheet (WhatsApp, Instagram, LinkedIn ...), elsewhere it copies the link
+  const handleShareLink = async () => {
+    const result = await shareLink({ title: artwork.title || 'Artverse artwork', url: artworkUrl(artwork) });
+    if (result === 'unsupported') await handleCopyLink();
+  };
+
   const handleDelete = async () => {
     setDeleting(true);
     setAdminError(null);
@@ -443,6 +455,19 @@ const PreviewModal = ({ artwork, onClose, adminMode = false, onCategoryChange, o
                 </AdminBtn>
               </AdminControls>
 
+              <AdminControls>
+                <label>Share link</label>
+                <AdminBtn onClick={handleCopyLink}>Copy Artwork Link</AdminBtn>
+                <AdminBtn onClick={handleShareLink}>Share</AdminBtn>
+                {linkNote && <span role="status" style={{ fontSize: '0.62rem', letterSpacing: '0.05em', wordBreak: 'break-all' }}>{linkNote}</span>}
+              </AdminControls>
+
+              {artwork.category === 'Premium' && (
+                <div style={{ flexBasis: '100%' }}>
+                  <ArtworkPriceEditor artworkId={artwork._id} />
+                </div>
+              )}
+
               <AdminBtn $danger onClick={() => setConfirmOpen(true)}>Delete Artwork</AdminBtn>
 
               {adminError && (
@@ -470,6 +495,7 @@ const PreviewModal = ({ artwork, onClose, adminMode = false, onCategoryChange, o
         ) : (
         <ModalFooter>
           <CategoryChip>{artwork.category}</CategoryChip>
+          <ShareButton artwork={artwork} />
 
           {error && (
             <p style={{ color: '#e74c3c', fontSize: '0.65rem', letterSpacing: '0.05em' }}>
@@ -497,7 +523,7 @@ const PreviewModal = ({ artwork, onClose, adminMode = false, onCategoryChange, o
                     <path d="M7 11V7a5 5 0 0110 0v4"/>
                   </svg>
                   {/* The amount is shown only once the server has said what it is, never from a built in number */}
-                  Pay{pricingLoaded ? ` ₹${price}` : ''} &amp; Download
+                  Pay{pricingLoaded && price ? ` ${price.formatted}` : ''} &amp; Download
                 </>
               ) : (
                 <>

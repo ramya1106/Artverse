@@ -155,3 +155,29 @@ export const VideoPlayIndicator = styled.div`
   z-index: 1;
   backdrop-filter: blur(4px);
 `;
+
+// The price of a Premium artwork in the visitor's own currency, bottom left on the picture. It never takes a click.
+export const PriceTag = styled.div`
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  z-index: 2;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(192, 57, 43, 0.85);
+  color: #fff;
+  font-family: ${({ theme }) => theme.fonts.mono};
+  font-size: 0.58rem;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+
+  @media (max-width: ${({ theme }) => theme.breakpoints.sm}) {
+    bottom: 6px;
+    left: 6px;
+    padding: 3px 6px;
+    font-size: 0.52rem;
+  }
+`;

@@ -21,6 +21,13 @@ import { receiveUpload, describeUploadError } from "./uploads.js";
 import { istDay, visitorKeyFor, viewerKeyFor, tooManyViewsAdded, tooManyLinkRequests, tooManyViewRequests, tooManyArtworkViewRequests, looksLikeBot } from "./visitors.js";
 import { InputError, normalizeKeywords, normalizeTitle, buildSearchFilter, MAX_SEARCH_LENGTH } from "./keywords.js";
 import { parsePrice, toPaise, razorpayMode, checkoutSignatureValid, webhookSignatureValid, paymentMatchesRecord, recordCapturedPayment } from "./payments.js";
+import { decideRegion, publicRegion, regionsFromBook, scaleBook, diffBooks, validateBook, buildArtworkPrice, artworkPrice, bookForArtwork, suggestArtworkBook, CURRENCIES, DEFAULT_REGION, REGIONS } from "./pricing.js";
+import { createPricingStore, VersionConflict } from "./pricingStore.js";
+import { artworkRef, parseArtworkRef, buildMeta, renderSharePage, fallbackSharePage, siteOrigin } from "./share.js";
+import { detectCountry } from "./geo.js";
+import { createKeywordService, imageFacts, AiError } from "./aiKeywords.js";
+import { createLimiter } from "./limiter.js";
+import { receiveSuggestImage, normalizeForAi } from "./suggestUpload.js";
 
 dotenv.config();
 
@@ -88,11 +95,26 @@ const gallerySchema = new mongoose.Schema(
     // this field existed have no value, and all their previews are watermarked (see scripts/rebuild-previews.js).
     previewWatermarked: { type: Boolean, select: false },
     originalProtected: { type: Boolean, default: false },
+
+    // Set by the bulk upload: a random id made by the browser for each file. If the same file is sent again
+    // (a retry, or a reply that got lost) the existing artwork is returned and no second one is made.
+    // The unique index is sparse, so every artwork without a token (all older ones) is unaffected.
+    uploadToken: { type: String, select: false },
+
+    // A custom Premium price, set by the admin for this artwork only. Missing/null = "use the default price", which follows
+    // the global price list (Admin > Pricing). When set it holds the artwork's OWN final prices: the INR base and the
+    // price of each region, so a change of the global list never touches it. It is never sent to visitors (see toVisitor),
+    // visitors only get the one price that applies to them.
+    customPrice: {
+      type: new mongoose.Schema({ inr: Number, regions: { type: mongoose.Schema.Types.Mixed, default: {} } }, { _id: false }),
+      default: undefined,
+    },
   },
   { versionKey: false }
 );
 // Keeps the gallery pages and the filters fast and the order of the pages stable
 gallerySchema.index({ device: 1, category: 1, date_created: -1, _id: -1 });
+gallerySchema.index({ uploadToken: 1 }, { unique: true, sparse: true });
 
 // Mobile or Desktop, and the subcategories under them. "All" is only a filter, not a real category.
 // "Epic" is an older category. It is not offered any more, but artworks that already have it keep it,
@@ -106,6 +128,29 @@ const CATEGORIES = ["Top", "Premium", "Live Wallpapers"];
 // parsePrice in payments.js. Viewing an artwork is always free, the price is only asked for when the original is downloaded.
 const PRICE_MAP = { Epic: 0, Top: 0, Premium: parsePrice(process.env.PREMIUM_PRICE_RUPEES), "Live Wallpapers": 0 };
 const getPriceRupees = (category) => PRICE_MAP[category] ?? 0;
+
+// Regional prices (see pricing.js and pricingStore.js). The price list is stored in MongoDB and managed in Admin > Pricing.
+// PREMIUM_PRICE_RUPEES, PRICE_USD, PRICE_GBP, PRICE_EUR and PRICE_OTHER are only the FIRST list: when nothing is stored
+// yet it is made from them. A region without a price is not offered and its visitors get the India price.
+// Categories that are free are free everywhere. Only Premium is for sale.
+const PAID_CATEGORIES = Object.fromEntries(Object.keys(PRICE_MAP).map((c) => [c, PRICE_MAP[c] > 0]));
+const pricingModel = mongoose.model("PricingConfig", new mongoose.Schema({
+  _id: String, inr: Number, regions: mongoose.Schema.Types.Mixed, version: Number, updatedAt: Date, source: String, history: { type: [mongoose.Schema.Types.Mixed], default: [] },
+}, { versionKey: false }), "pricingconfig");
+export const pricingStore = createPricingStore({ model: pricingModel, env: process.env, indiaPrice: () => (PRICE_MAP.Premium > 0 ? PRICE_MAP.Premium : 1) });
+
+// The country of one request: detected by the server (geo.js). The browser's own choice (X-Pricing-Region) is only
+// a hint and is only used when no country could be found, see decideRegion in pricing.js.
+const hintsOfRequest = (req) => ({ country: detectCountry(req), manualRegion: req.headers["x-pricing-region"] });
+// The region of one request in the GLOBAL list
+const regionOfRequest = async (req) => {
+  const book = await pricingStore.get();
+  const hints = hintsOfRequest(req);
+  return { book, ...decideRegion(regionsFromBook(book), hints), hints };
+};
+// What this visitor pays for this artwork ({ amount, minor, currency, symbol, locale, region }) or null if it is free.
+// The ONE place that decides an artwork's price: the gallery, the single artwork page and the order route all use it.
+const priceOfArtwork = (book, artwork, hints) => artworkPrice(book, artwork.customPrice, hints, PAID_CATEGORIES[artwork.category]);
 // Live Wallpapers are always free. (A video that should be sold is uploaded as Premium.)
 console.log(`Premium price: Rs ${PRICE_MAP.Premium}${process.env.PREMIUM_PRICE_RUPEES === undefined || process.env.PREMIUM_PRICE_RUPEES === "" ? " (PREMIUM_PRICE_RUPEES is not set, using the default)" : ""}`);
 if (PRICE_MAP["Live Wallpapers"] > 0) console.warn("Live Wallpapers has a price, but free videos cannot be sold. Upload the video as Premium.");
@@ -145,6 +190,9 @@ const paymentSchema = new mongoose.Schema(
     amount:            { type: Number, required: true },
     refundedAmount:    { type: Number, default: 0 },
     currency:          { type: String, default: "INR" },
+    // Which price region and detected country the order was made for. Older payments have neither (they were INR).
+    region:            String,
+    country:           String,
     status: {
       type: String,
       enum: ["created", "paid", "partially_refunded", "refunded", "failed"],
@@ -185,11 +233,29 @@ const incrementCounter = async (id, field) => {
 };
 
 // The storage keys are internal, so they are removed before an artwork is sent to the browser.
-const INTERNAL_FIELDS = ["originalKey", "previewKey", "videoKey", "watermarkedKey", "previewWatermarked"];
+const INTERNAL_FIELDS = ["originalKey", "previewKey", "videoKey", "watermarkedKey", "previewWatermarked", "uploadToken"];
 const toPublic = (doc) => {
   const obj = doc.toObject();
   INTERNAL_FIELDS.forEach((field) => delete obj[field]);
   return obj;
+};
+
+// What a VISITOR gets: the artwork without internal fields and without the artwork's price list (which holds the prices of
+// every region), plus the ONE price that applies to this visitor (or null if it is free). Only the visitor's own region is
+// ever worked out, so the prices of other regions are never sent.
+const toVisitor = (doc, book, hints) => {
+  const obj = toPublic(doc);
+  const price = priceOfArtwork(book, doc, hints);
+  delete obj.customPrice;
+  obj.customPriced = !!doc.customPrice?.inr;
+  obj.ref = artworkRef(doc);
+  obj.price = price && { amount: price.amount, minor: price.minor, currency: price.currency, symbol: price.symbol, locale: price.locale };
+  return obj;
+};
+const toVisitors = async (req, docs) => {
+  const book = await pricingStore.get();
+  const hints = hintsOfRequest(req);
+  return docs.map((doc) => toVisitor(doc, book, hints));
 };
 
 // A video is a Live Wallpaper (free) or Premium (watermarked until bought). Images can never be Live Wallpapers.
@@ -331,7 +397,7 @@ app.get("/artverse/gallery", async (req, res) => {
   if (!filter) return res.status(400).json({ error: "Invalid device" });
   try {
     const gallery = await Gallery.find(filter).sort({ date_created: -1 });
-    res.json(gallery);
+    res.set("Cache-Control", "no-store").set("Vary", "X-Pricing-Region").json(await toVisitors(req, gallery));
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -340,14 +406,14 @@ app.get("/artverse/gallery/:category", async (req, res) => {
   if (!filter) return res.status(400).json({ error: "Invalid device" });
   try {
     const gallery = await Gallery.find(filter).sort({ date_created: -1 });
-    res.json(gallery);
+    res.set("Cache-Control", "no-store").set("Vary", "X-Pricing-Region").json(await toVisitors(req, gallery));
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 app.get("/artverse/latest", async (req, res) => {
   try {
     const gallery = await Gallery.find().sort({ date_created: -1 }).limit(6);
-    res.json(gallery);
+    res.set("Cache-Control", "no-store").set("Vary", "X-Pricing-Region").json(await toVisitors(req, gallery));
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -382,7 +448,8 @@ app.get("/artverse/artworks", async (req, res) => {
     const total = await Gallery.countDocuments(query);
     // _id is the tie breaker, so artworks made at the same moment never switch pages between requests
     const items = await Gallery.find(query).sort({ date_created: -1, _id: -1 }).skip((page - 1) * limit).limit(limit);
-    res.json({ items, total, page, limit, totalPages: Math.ceil(total / limit) });
+    res.set("Cache-Control", "no-store").set("Vary", "X-Pricing-Region");
+    res.json({ items: await toVisitors(req, items), total, page, limit, totalPages: Math.ceil(total / limit) });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -439,6 +506,54 @@ app.post("/artverse/gallery/:id/view", async (req, res) => {
 
 // Upload
 
+// At most this many pictures or videos are processed at the same moment (Sharp and ffmpeg need a lot of memory,
+// a 36 megapixel Premium picture about 650 MB). More wait in line, so a bulk upload cannot run a small server out
+// of memory. Raise UPLOAD_CONCURRENCY on a bigger server.
+const uploadSlots = createLimiter(Math.max(1, Number(process.env.UPLOAD_CONCURRENCY) || 2));
+const UPLOAD_TOKEN_FORMAT = /^[0-9a-fA-F-]{36}$/;
+
+// Bulk upload: which of these tokens already have an artwork? The review screen asks before it retries failed files,
+// so a file that was saved although its answer was lost is not sent again. Answers { uploaded: { token: artwork } }.
+app.post("/artverse/admin/upload/check", requireAdmin, async (req, res) => {
+  const { tokens } = req.body || {};
+  if (!Array.isArray(tokens) || tokens.length > 500 || !tokens.every((t) => typeof t === "string" && UPLOAD_TOKEN_FORMAT.test(t)))
+    return res.status(400).json({ error: "tokens must be a list of at most 500 upload tokens" });
+  try {
+    const found = await Gallery.find({ uploadToken: { $in: tokens } }).select("+uploadToken");
+    res.json({ uploaded: Object.fromEntries(found.map((doc) => [doc.uploadToken, toPublic(doc)])) });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// AI keyword suggestions
+const keywordService = createKeywordService();
+console.log(`AI keyword suggestions: ${keywordService.status().available ? `on (${keywordService.status().provider}, ${keywordService.status().model})` : `off (${keywordService.status().reason})`}`);
+
+// Tells the review screen whether AI is on, so it never calls it when it is off
+app.get("/artverse/admin/keywords/status", requireAdmin, (req, res) => res.json(keywordService.status()));
+
+// Suggests keywords for ONE picture. Multipart: image (a small copy), width and height (of the real file),
+// regenerate ("true" to skip the saved answer), avoid (JSON list of rejected keywords). Nothing is saved.
+app.post("/artverse/admin/keywords/suggest", requireAdmin, receiveSuggestImage, async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: "No picture provided" });
+  try {
+    const image = await normalizeForAi(req.file.buffer);
+    let avoid = [];
+    try { const parsed = JSON.parse(req.body.avoid || "[]"); if (Array.isArray(parsed)) avoid = parsed.filter((w) => typeof w === "string").slice(0, 40); } catch { /* ignore a broken list */ }
+    const result = await keywordService.suggest({
+      image, facts: imageFacts({ width: req.body.width, height: req.body.height }),
+      regenerate: req.body.regenerate === "true", avoid,
+    });
+    res.json(result);
+  } catch (err) {
+    if (err instanceof AiError) {
+      if (err.retryAfterSeconds) res.set("Retry-After", String(err.retryAfterSeconds));
+      return res.status(err.status).json({ error: err.message, code: err.code, retryAfterSeconds: err.retryAfterSeconds });
+    }
+    console.error("Keyword suggestion failed:", err.message);
+    res.status(422).json({ error: err.message || "Could not analyse this picture" });
+  }
+});
+
 // The file is received by receiveUpload (uploads.js): images up to 50 MB, videos up to 100 MB.
 // It is saved as a temporary file and streamed to R2, and the temporary file is always deleted at
 // the end, whether the upload worked or not.
@@ -467,16 +582,50 @@ app.post("/artverse/upload", requireAdmin, receiveUpload, async (req, res) => {
       throw err;
     }
 
+    // Optional custom Premium price (Ver 6): priceMode "custom" with customInr and customRegions (JSON text). It is
+    // checked here, before any file goes to R2. The prices come from pricing.js, never from the amount the browser shows.
+    let customPrice = null;
+    if (req.body.priceMode === "custom") {
+      if (!PAID_CATEGORIES[category]) return res.status(400).json({ error: "Only Premium artworks have a price. Free artworks stay free." });
+      let regionsInput = {};
+      try { regionsInput = req.body.customRegions ? JSON.parse(req.body.customRegions) : {}; } catch { return res.status(400).json({ error: "customRegions is not valid" }); }
+      const { book } = await pricingStore.getFull();
+      const built = buildArtworkPrice(book, { mode: "custom", inr: req.body.customInr, regions: regionsInput });
+      if (built.errors) return res.status(400).json({ error: built.errors.join(" ") });
+      customPrice = built.custom;
+    } else if (req.body.priceMode !== undefined && req.body.priceMode !== "default" && req.body.priceMode !== "") {
+      return res.status(400).json({ error: 'priceMode must be "default" or "custom"' });
+    }
+
+    // Bulk upload: a file that was already saved under this token is answered with the saved artwork, so a
+    // retry can never make a second one. Nothing is sent to R2 in that case.
+    const uploadToken = typeof req.body.uploadToken === "string" && req.body.uploadToken !== "" ? req.body.uploadToken : undefined;
+    if (req.body.uploadToken !== undefined && req.body.uploadToken !== "" && (!uploadToken || !UPLOAD_TOKEN_FORMAT.test(uploadToken)))
+      return res.status(400).json({ error: "Invalid upload token" });
+    if (uploadToken) {
+      const existing = await Gallery.findOne({ uploadToken });
+      if (existing) return res.json({ ...toPublic(existing), duplicate: true });
+    }
+    // Another request with the same token may save it first. Then the files made here are removed again
+    // and that artwork is returned.
+    const answerDuplicate = async (err) => {
+      if (err?.code !== 11000 || !uploadToken) return false;
+      const existing = await Gallery.findOne({ uploadToken });
+      if (!existing) return false;
+      res.json({ ...toPublic(existing), duplicate: true });
+      return true;
+    };
+
     // Free videos stay public and unchanged. A Premium video has a private original and a public watermarked
     // copy (see media.uploadPremiumVideo). The browser measures the video and sends its size, which only
     // decides the shape of its card in the gallery.
     if (isVideo) {
       const premium = isPremiumCategory(category);
-      const video = premium ? await media.uploadPremiumVideo(req.file.path) : await media.uploadVideo(req.file.path);
+      const video = await uploadSlots.run(() => (premium ? media.uploadPremiumVideo(req.file.path) : media.uploadVideo(req.file.path)));
       try {
         const size = (value) => (Number.isInteger(Number(value)) && Number(value) > 0 && Number(value) <= 20000 ? Number(value) : undefined);
         const saved = await Gallery.create({
-          imageURL: video.url, category, device, mediaType: "video", storage: "r2", videoKey: video.videoKey, title, keywords,
+          imageURL: video.url, category, device, mediaType: "video", storage: "r2", videoKey: video.videoKey, title, keywords, ...(uploadToken ? { uploadToken } : {}), ...(customPrice ? { customPrice } : {}),
           width: size(req.body.width), height: size(req.body.height),
           ...(premium ? { originalKey: video.originalKey, previewWatermarked: true, originalProtected: true } : {}),
         });
@@ -484,16 +633,17 @@ app.post("/artverse/upload", requireAdmin, receiveUpload, async (req, res) => {
       } catch (err) {
         const failed = await media.destroyAssets(video.assets);
         if (failed.length) console.error("Cleanup after failed upload did not finish:", failed);
+        if (await answerDuplicate(err)) return;
         throw err;
       }
     }
 
     // Images: the untouched original goes to the private bucket. The public bucket gets the preview, which
     // is watermarked for Premium and clean for free artworks, and for Premium also a full size watermarked download.
-    const image = await media.uploadImage(req.file.path, { premium: isPremiumCategory(category) });
+    const image = await uploadSlots.run(() => media.uploadImage(req.file.path, { premium: isPremiumCategory(category) }));
     try {
       const saved = await Gallery.create({
-        imageURL: image.previewUrl, category, device, mediaType: "image", storage: "r2", title, keywords,
+        imageURL: image.previewUrl, category, device, mediaType: "image", storage: "r2", title, keywords, ...(uploadToken ? { uploadToken } : {}), ...(customPrice ? { customPrice } : {}),
         // The preview has the same shape as the original, so the original's size is fine for the layout
         width: image.width, height: image.height,
         originalKey: image.originalKey, previewKey: image.previewKey, watermarkedKey: image.watermarkedKey,
@@ -504,6 +654,7 @@ app.post("/artverse/upload", requireAdmin, receiveUpload, async (req, res) => {
       // The files are already in R2, so remove them or they would be left behind with no artwork
       const failed = await media.destroyAssets(image.assets);
       if (failed.length) console.error("Cleanup after failed upload did not finish:", failed);
+      if (await answerDuplicate(err)) return;
       throw err;
     }
   } catch (err) {
@@ -646,7 +797,36 @@ app.post("/artverse/download/:id", async (req, res) => {
 });
 
 // The frontend uses this only to show the price. The real amount is always set again in the order route.
-app.get("/artverse/pricing", (req, res) => res.json(PRICE_MAP));
+app.get("/artverse/pricing", async (req, res) => {
+  try { res.json({ ...PRICE_MAP, Premium: (await pricingStore.get()).inr }); } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// The price THIS visitor pays, by region. The country comes from the visitor's IP on the server. If it cannot be
+// found, the browser may send the region it chose (X-Pricing-Region), which is only used then. Answers
+//   { region, detected, country, prices: { Premium: { amount, minor, currency } | null, ... }, selectable }
+// `selectable` (the regions a visitor may choose from, NAMES ONLY, never a price) is only sent when nothing could be
+// detected. `needsChoice` tells the website to ask the visitor for a country before it shows the gallery: nothing could
+// be detected and the browser has not sent a valid choice yet. It is for showing the price. The order route works the
+// price out again, nothing here is trusted later.
+app.get("/artverse/pricing/region", async (req, res) => {
+  try {
+    const { book, region, detected, country } = await regionOfRequest(req);
+    const manual = typeof req.headers["x-pricing-region"] === "string" ? req.headers["x-pricing-region"].toUpperCase() : "";
+    const chosen = !detected && regionsFromBook(book).some((r) => r.id === manual);
+    res.set("Cache-Control", "no-store").set("Vary", "X-Pricing-Region");
+    res.json({
+      region: publicRegion(region), detected, country, needsChoice: !detected && !chosen,
+      // Only the visitor's own region. While a choice is still needed no price is sent at all.
+      prices: detected || chosen
+        ? Object.fromEntries(Object.keys(PRICE_MAP).map((category) => {
+            const price = PAID_CATEGORIES[category] ? { amount: region.price, minor: region.minor, currency: region.currency } : null;
+            return [category, price];
+          }))
+        : Object.fromEntries(Object.keys(PRICE_MAP).map((category) => [category, null])),
+      selectable: detected ? [] : regionsFromBook(book).map(publicRegion),
+    });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
 
 // Stats
 app.get("/artverse/stats", async (req, res) => {
@@ -699,16 +879,30 @@ app.post("/artverse/payment/order", async (req, res) => {
     const artwork = await Gallery.findById(artworkId);
     if (!artwork) return res.status(404).json({ error: "Artwork not found" });
 
-    const priceRupees = getPriceRupees(artwork.category);
-    if (priceRupees <= 0)
+    // The region, the amount and the currency are all worked out here. Nothing about them is read from the request,
+    // except that the browser may say which price it was shown (expected). That is only used to refuse the order when
+    // the price changed, never to set a price.
+    if (!PAID_CATEGORIES[artwork.category])
       return res.status(400).json({ error: isPremiumCategory(artwork.category) ? "This artwork is not for sale right now" : "This artwork is free" });
-    const amount = toPaise(priceRupees); // Razorpay wants paise
+    // The price is the artwork's own custom price list, or the global list when it has none (pricing.js, one place)
+    const { book, hints } = await regionOfRequest(req);
+    const price = priceOfArtwork(book, artwork, hints);
+    if (!price) return res.status(400).json({ error: "This artwork is not for sale right now" });
+    const region = { ...REGIONS.find((r) => r.id === price.region), currency: price.currency };
+    const country = hints.country;
+    const amount = price.minor; // paise, cents or pence
+    const expected = req.body?.expected;
+    if (expected && (expected.currency !== price.currency || expected.minor !== amount))
+      return res.status(409).json({
+        error: "The price changed. Please check the new price and try again.", code: "PRICE_CHANGED",
+        region: publicRegion(region), price: { amount: price.amount, minor: price.minor, currency: price.currency },
+      });
 
     const order = await razorpay.orders.create({
       amount,
-      currency: "INR",
+      currency: price.currency,
       receipt:  `av_${String(artworkId).slice(-12)}_${Date.now()}`, // Razorpay allows 40 characters at most
-      notes:    { artworkId: String(artworkId) },
+      notes:    { artworkId: String(artworkId), region: region.id },
     });
 
     await Payment.create({
@@ -716,6 +910,8 @@ app.post("/artverse/payment/order", async (req, res) => {
       artworkId:       String(artworkId),
       amount:          order.amount,
       currency:        order.currency,
+      region:          region.id,
+      country:         country || undefined,
       status:          "created",
     });
 
@@ -874,17 +1070,23 @@ app.get("/artverse/admin/revenue", requireAdmin, async (req, res) => {
     // If Razorpay can't be reached we still show the numbers we have.
     try { await syncRefunds(); } catch (e) { console.error("Refund sync failed:", e.message); }
 
-    const [row] = await Payment.aggregate([
+    // One row per currency: amounts in different currencies must never be added together
+    const rows = await Payment.aggregate([
       { $match: { status: { $in: REVENUE_STATUSES }, razorpayPaymentId: { $ne: null } } },
-      { $group: { _id: null, gross: { $sum: "$amount" }, refunded: { $sum: "$refundedAmount" }, count: { $sum: 1 } } },
+      { $group: { _id: { $ifNull: ["$currency", "INR"] }, gross: { $sum: "$amount" }, refunded: { $sum: "$refundedAmount" }, count: { $sum: 1 } } },
     ]);
-    const gross = row?.gross || 0, refunded = row?.refunded || 0;
-    // Sent in rupees. Net revenue is what was paid minus what was refunded.
+    const unit = (currency) => 10 ** (CURRENCIES[currency]?.decimals ?? 2);
+    const byCurrency = rows.map((r) => ({
+      currency: r._id, gross: r.gross / unit(r._id), refunded: r.refunded / unit(r._id), net: (r.gross - r.refunded) / unit(r._id), successfulPayments: r.count,
+    })).sort((a, b) => (a.currency === "INR" ? -1 : b.currency === "INR" ? 1 : a.currency.localeCompare(b.currency)));
+    const inr = byCurrency.find((r) => r.currency === "INR");
+    // net, gross, refunded are the INR totals, as before (every older payment is INR). Other currencies are in byCurrency.
     res.json({
-      net: (gross - refunded) / 100,
-      gross: gross / 100,
-      refunded: refunded / 100,
-      successfulPayments: row?.count || 0,
+      net: inr?.net || 0,
+      gross: inr?.gross || 0,
+      refunded: inr?.refunded || 0,
+      successfulPayments: rows.reduce((sum, r) => sum + r.count, 0),
+      byCurrency,
     });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
@@ -973,6 +1175,154 @@ app.delete("/artverse/admin/gallery/:id", requireAdmin, async (req, res) => {
     res.json({ deleted: true, id });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
+
+// Admin: pricing (Ver 6)
+//
+// The global price list is stored in MongoDB (pricingStore.js). Changing it is ALWAYS two steps: /preview shows the old
+// and new prices and changes nothing, then PUT saves exactly the list that was reviewed (confirm must be true). The server
+// validates every price again, so the browser can never save something the preview rules would refuse. Payments are not
+// touched: every payment keeps the amount and currency it was created with.
+const pricingView = async () => {
+  const full = await pricingStore.getFull();
+  return {
+    ...full,
+    regions: REGIONS.map((r) => ({ id: r.id, name: r.name, currency: r.currency, symbol: CURRENCIES[r.currency].symbol, currencyEditable: !!r.currencyEnv })),
+    currencies: Object.entries(CURRENCIES).map(([code, c]) => ({ code, symbol: c.symbol })),
+  };
+};
+const priceError = (res, err) => {
+  if (err instanceof VersionConflict) return res.status(409).json({ error: err.message, code: err.code });
+  if (err?.code === "INVALID") return res.status(400).json({ error: err.message, errors: err.errors });
+  console.error("Pricing error:", err);
+  return res.status(500).json({ error: "Could not complete the pricing request" });
+};
+
+app.get("/artverse/admin/pricing", requireAdmin, async (req, res) => {
+  try { res.set("Cache-Control", "no-store").json(await pricingView()); } catch (err) { priceError(res, err); }
+});
+
+// Body: { inr, mode: "proportional" | "manual", regions?: { US: price | { price, currency } | "" } }
+//  proportional: every configured region is scaled by (new INR / old INR), then any region the admin typed replaces it
+//  manual:       the regions typed by the admin are used, the others keep their current price
+app.post("/artverse/admin/pricing/preview", requireAdmin, async (req, res) => {
+  try {
+    const { inr, mode, regions } = req.body || {};
+    if (mode !== "proportional" && mode !== "manual") return res.status(400).json({ error: 'mode must be "proportional" or "manual"' });
+    const { book: current } = await pricingStore.getFull();
+    const base = validateBook({ inr, regions: {} });
+    if (base.errors) return res.status(400).json({ error: base.errors.join(" "), errors: base.errors });
+    const start = mode === "proportional" ? scaleBook(current, base.book.inr) : { inr: base.book.inr, regions: current.regions };
+    const merged = { ...start.regions };
+    for (const [id, entry] of Object.entries(regions && typeof regions === "object" ? regions : {})) {
+      if (entry === "" || entry === null) delete merged[id]; // an emptied price switches the region off
+      else merged[id] = entry;
+    }
+    const checked = validateBook({ inr: base.book.inr, regions: merged });
+    if (checked.errors) return res.status(400).json({ error: checked.errors.join(" "), errors: checked.errors });
+    res.set("Cache-Control", "no-store").json({ proposed: checked.book, rows: diffBooks(current, checked.book), multiplier: base.book.inr / current.inr });
+  } catch (err) { priceError(res, err); }
+});
+
+// Body: { inr, regions, mode, expectedVersion, confirm: true }
+app.put("/artverse/admin/pricing", requireAdmin, async (req, res) => {
+  const { inr, regions, mode, expectedVersion, confirm } = req.body || {};
+  if (confirm !== true) return res.status(400).json({ error: "The change must be confirmed (confirm: true) after reviewing the preview." });
+  if (!Number.isInteger(expectedVersion)) return res.status(400).json({ error: "expectedVersion is required" });
+  try {
+    await pricingStore.save({ inr, regions }, { expectedVersion, mode: mode === "proportional" ? "proportional" : "manual" });
+    res.set("Cache-Control", "no-store").json(await pricingView());
+  } catch (err) { priceError(res, err); }
+});
+
+// Suggestion for a custom artwork price: the global list scaled by (custom INR / global INR). Changes nothing.
+app.post("/artverse/admin/pricing/suggest", requireAdmin, async (req, res) => {
+  try {
+    const { book } = await pricingStore.getFull();
+    const checked = validateBook({ inr: req.body?.inr, regions: {} });
+    if (checked.errors) return res.status(400).json({ error: checked.errors.join(" "), errors: checked.errors });
+    const suggested = suggestArtworkBook(book, checked.book.inr);
+    res.set("Cache-Control", "no-store").json({ global: book, suggested, multiplier: checked.book.inr / book.inr, rows: diffBooks(book, suggested) });
+  } catch (err) { priceError(res, err); }
+});
+
+// One artwork's price: { mode: "default" | "custom", global, custom } for the edit screen
+app.get("/artverse/admin/gallery/:id/price", requireAdmin, async (req, res) => {
+  if (!isValidId(req.params.id)) return res.status(400).json({ error: "Invalid artwork id" });
+  try {
+    const artwork = await Gallery.findById(req.params.id);
+    if (!artwork) return res.status(404).json({ error: "Artwork not found" });
+    const { book } = await pricingStore.getFull();
+    const custom = artwork.customPrice?.inr ? { inr: artwork.customPrice.inr, regions: artwork.customPrice.regions || {} } : null;
+    res.set("Cache-Control", "no-store").json({ category: artwork.category, paid: !!PAID_CATEGORIES[artwork.category], mode: custom ? "custom" : "default", global: book, custom, effective: bookForArtwork(book, custom) });
+  } catch (err) { priceError(res, err); }
+});
+
+// Body: { priceMode: "default" | "custom", inr, regions }. Free artworks cannot get a price.
+app.put("/artverse/admin/gallery/:id/price", requireAdmin, async (req, res) => {
+  if (!isValidId(req.params.id)) return res.status(400).json({ error: "Invalid artwork id" });
+  try {
+    const artwork = await Gallery.findById(req.params.id);
+    if (!artwork) return res.status(404).json({ error: "Artwork not found" });
+    const { book } = await pricingStore.getFull();
+    const built = buildArtworkPrice(book, { mode: req.body?.priceMode, inr: req.body?.inr, regions: req.body?.regions });
+    if (built.errors) return res.status(400).json({ error: built.errors.join(" "), errors: built.errors });
+    if (built.custom && !PAID_CATEGORIES[artwork.category]) return res.status(400).json({ error: "Only Premium artworks have a price. Free artworks stay free." });
+    artwork.customPrice = built.custom || undefined;
+    await artwork.save();
+    res.json({ mode: built.custom ? "custom" : "default", custom: built.custom });
+  } catch (err) { priceError(res, err); }
+});
+
+// Shareable artwork links (Ver 6, see share.js)
+//
+// GET /artverse/artwork/:ref   the artwork as JSON for the website's /artwork/:ref page (public, no login)
+// GET /artwork/:ref            the website's own HTML with this artwork's title, description and image already written
+//                              into <head>, which is what WhatsApp, LinkedIn, X and Instagram read. The website's host must
+//                              send /artwork/* to this server (see docs/NEW_FEATURES.md, "Share links").
+const SHELL_TTL_MS = 5 * 60 * 1000;
+let shellCache = { at: 0, origin: "", html: null };
+const fetchShell = async (origin) => {
+  if (shellCache.html && shellCache.origin === origin && Date.now() - shellCache.at < SHELL_TTL_MS) return shellCache.html;
+  // This header stops a loop if the website's host is (wrongly) pointing /  at this server too
+  const response = await fetch(`${origin}/`, { headers: { "x-artverse-shell": "1", accept: "text/html" }, signal: AbortSignal.timeout(5000) });
+  const html = response.ok ? await response.text() : "";
+  if (!/<\/head>/i.test(html)) throw new Error(`The website did not answer with its page (HTTP ${response.status})`);
+  shellCache = { at: Date.now(), origin, html };
+  return html;
+};
+
+app.get("/artverse/artwork/:ref", async (req, res) => {
+  const id = parseArtworkRef(req.params.ref);
+  if (!id) return res.status(404).json({ error: "This artwork link is not valid" });
+  try {
+    const artwork = await Gallery.findById(id);
+    if (!artwork) return res.status(404).json({ error: "This artwork is no longer available" });
+    const book = await pricingStore.get();
+    res.set("Cache-Control", "no-store").set("Vary", "X-Pricing-Region").json(toVisitor(artwork, book, hintsOfRequest(req)));
+  } catch (err) { res.status(500).json({ error: "Could not load the artwork" }); }
+});
+
+app.get("/artwork/:ref", async (req, res) => {
+  if (req.headers["x-artverse-shell"]) return res.status(404).type("text/plain").send("Not found");
+  const origin = siteOrigin(process.env) || `${req.protocol}://${req.get("host")}`;
+  res.set("Content-Type", "text/html; charset=utf-8");
+  let shell = null;
+  try { shell = await fetchShell(origin); } catch (err) { console.warn("Share page: could not fetch the website page:", err.message); }
+  try {
+    const id = parseArtworkRef(req.params.ref);
+    const artwork = id ? await Gallery.findById(id) : null;
+    // An invalid or deleted link answers 404 so search engines drop it. The website's own page still opens and shows
+    // the friendly "not available" screen.
+    if (!artwork) return res.status(404).send(shell || "<!doctype html><title>Artwork not available</title><p>This artwork is not available. <a href=\"/\">Go to Artverse</a></p>");
+    const meta = buildMeta(artwork, origin);
+    res.set("Cache-Control", "public, max-age=300");
+    res.send(shell ? renderSharePage(shell, meta, { origin: siteOrigin(process.env) }) : fallbackSharePage(meta, origin));
+  } catch (err) {
+    console.error("Share page error:", err.message);
+    res.status(500).send(shell || "Could not load this page");
+  }
+});
+
 
 // Start server
 // The server is exported only so the tests can shut it down

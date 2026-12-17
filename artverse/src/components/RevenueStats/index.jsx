@@ -5,6 +5,9 @@ import { RevenueCard, RevenueLabel, RevenueValue, RevenueSub, RefreshLink } from
 
 const inr = (n) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 2 }).format(n);
+const money = (n, currency) => {
+  try { return new Intl.NumberFormat(undefined, { style: 'currency', currency, minimumFractionDigits: 2 }).format(n); } catch { return `${n.toFixed(2)} ${currency}`; }
+};
 
 const RevenueStats = () => {
   const [data, setData] = useState(null);
@@ -27,7 +30,7 @@ const RevenueStats = () => {
 
   return (
     <RevenueCard>
-      <RevenueLabel>Total Revenue</RevenueLabel>
+      <RevenueLabel>Total Revenue{(data?.byCurrency || []).some((r) => r.currency !== 'INR') ? ' (INR, other currencies below)' : ''}</RevenueLabel>
       <RevenueValue>
         {data ? inr(data.net) : loading ? '…' : '—'}
       </RevenueValue>
@@ -36,6 +39,7 @@ const RevenueStats = () => {
           ? `⚠ ${error}`
           : data
             ? `${data.successfulPayments} successful payment${data.successfulPayments === 1 ? '' : 's'} · net of ${inr(data.refunded)} refunds`
+              + ((data.byCurrency || []).filter((r) => r.currency !== 'INR').map((r) => ` · ${money(r.net, r.currency)} (${r.successfulPayments})`).join(''))
             : 'Loading from database…'}
       </RevenueSub>
       <RefreshLink onClick={load} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh'}</RefreshLink>

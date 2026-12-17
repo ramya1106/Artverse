@@ -5,6 +5,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import { formatCompact } from '../../utils/formatCount';
 import PreviewModal from '../PreviewModal';
+import { usePricing } from '../../context/PricingContext';
+import ShareButton from '../ShareButton';
 import {
   CardWrapper,
   CardImage,
@@ -14,6 +16,7 @@ import {
   VideoPlayIndicator,
   StatsOverlay,
   StatItem,
+  PriceTag,
 } from './styledComponents';
 
 // Stops right click on the media (a small deterrent only, it can't really prevent saving)
@@ -33,7 +36,7 @@ const DownloadIcon = () => (
 // Holds the image or video. The padding-bottom trick reserves the right height before the
 // file loads, so the grid does not jump around. With fill the balanced grid has already given the
 // card its exact box, so the frame simply fills it (and the picture is covered, never stretched).
-const CardFrame = ({ artwork, stats, onClick, fill }) => {
+const CardFrame = ({ artwork, stats, onClick, fill, shareable }) => {
   const [loaded, setLoaded] = useState(false);
 
   const aspectPct = artwork.height && artwork.width
@@ -41,6 +44,8 @@ const CardFrame = ({ artwork, stats, onClick, fill }) => {
     : '133%'; // default 3:4
 
   const isVideo = artwork.mediaType === 'video';
+  const { priceOf } = usePricing();
+  const price = priceOf(artwork); // this visitor's price from the server (own custom price included), null when free
 
   return (
     <div
@@ -77,6 +82,11 @@ const CardFrame = ({ artwork, stats, onClick, fill }) => {
         />
       )}
 
+      {price && <PriceTag>{price.formatted}</PriceTag>}
+
+      {/* Visitors can share any artwork. The admin gallery (onSelect) has its own controls in the edit window. */}
+      {shareable && <ShareButton artwork={artwork} variant="card" />}
+
       {/* dark tint on hover, shows the card is clickable */}
       <CardOverlay />
 
@@ -108,6 +118,7 @@ const ArtworkCard = ({ artwork, onSelect, fill = false }) => {
           artwork={artwork}
           stats={stats}
           fill={fill}
+          shareable={!onSelect}
           onClick={() => (onSelect ? onSelect(artwork) : setModalOpen(true))}
         />
       </CardWrapper>
