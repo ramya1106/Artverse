@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useParams } from 'react-router-dom';
 import Hero        from '../../components/Hero';
 import StatsBar    from '../../components/StatsBar';
 import LatestDrops from '../../components/LatestDrops';
@@ -8,7 +8,9 @@ import Gallery     from '../../components/Gallery';
 import Pagination  from '../../components/Pagination';
 import SiteFooter  from '../../components/SiteChrome/SiteFooter';
 import LogoA       from '../../components/SiteChrome/LogoA';
-import { INSTAGRAM_URL } from '../../data/site';
+import usePageMeta from '../../hooks/usePageMeta';
+import { INSTAGRAM_URL, HOME_TITLE, HOME_DESCRIPTION } from '../../data/site';
+import { parseWallpaperParams, wallpaperPath, listingMeta } from '../../utils/seo';
 import { ITEMS_PER_PAGE, SUBCATEGORIES } from '../../data/artworks';
 import {
   PageWrapper,
@@ -26,8 +28,11 @@ const scrollTo = (id, offset = 56) => {
 };
 
 const Home = () => {
-  const [device,           setDevice]           = useState('Mobile');
-  const [selectedCategory, setSelectedCategory] = useState('All');
+  // /wallpapers/mobile and /wallpapers/mobile/top are the home page opened on that device and category (these are the addresses
+  // search engines are given for the listings). On / the page starts on Mobile and All, as it always did.
+  const listing = parseWallpaperParams(useParams());
+  const [device,           setDevice]           = useState(listing?.device || 'Mobile');
+  const [selectedCategory, setSelectedCategory] = useState(listing?.category || 'All');
   const [currentPage,      setCurrentPage]      = useState(1);
   const [totalArtworks,    setTotalArtworks]    = useState(0);
   // searchText is what is in the box. searchQuery is what the gallery searches for, it follows the text after
@@ -41,6 +46,18 @@ const Home = () => {
     setSelectedCategory(cat);
     setCurrentPage(1);
   }, []);
+  // Moving from one listing address to another (a footer link) keeps this page mounted, so follow the address
+  useEffect(() => {
+    if (!listing) return;
+    setDevice(listing.device);
+    setSelectedCategory(listing.category);
+    setCurrentPage(1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listing?.device, listing?.category]);
+
+  const meta = listing ? listingMeta(listing) : { title: HOME_TITLE, description: HOME_DESCRIPTION };
+  usePageMeta(meta.title, meta.description, listing ? wallpaperPath(listing.device, listing.category) : '/');
+
   // The subcategory stays if the other device has it too, otherwise it goes back to All
   const handleDeviceChange = useCallback((d) => {
     setDevice(d);

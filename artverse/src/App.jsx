@@ -54,6 +54,8 @@ const App = () => (
         <SeasonalTheme />
         <Routes>
           <Route path="/"      element={<Home />}  />
+          <Route path="/wallpapers/:device" element={<Home />} />
+          <Route path="/wallpapers/:device/:category" element={<Home />} />
           <Route path="/artwork/:ref" element={<ArtworkPage />} />
           <Route path="/admin" element={<Admin />} />
           <Route path="/about"          element={<About />} />

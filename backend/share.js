@@ -36,17 +36,30 @@ export const siteOrigin = (env) => {
 export const escapeHtml = (text) =>
   String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
-// The words and image the social preview shows
+// Untitled artworks (older uploads) get a name from their first two search words, so their pages are not all called
+// "Digital artwork". Only words the artwork already has are used.
+const titleCase = (text) => text.replace(/\b\p{L}/gu, (c) => c.toUpperCase());
+const nameOf = (artwork, isVideo, kind) => {
+  const title = (artwork.title || "").trim();
+  if (title) return title;
+  const words = (artwork.keywords || []).slice(0, 2).map((k) => String(k).trim()).filter(Boolean);
+  if (words.length) return titleCase(`${words.join(" ")} ${isVideo ? "live wallpaper" : kind}`.trim());
+  return isVideo ? "Live wallpaper" : "Digital artwork";
+};
+
+// The words and image the social preview and the search result show
 export const buildMeta = (artwork, origin) => {
   const isVideo = artwork.mediaType === "video";
   const free = artwork.category !== "Premium";
-  const name = (artwork.title || "").trim() || (isVideo ? "Live wallpaper" : "Digital artwork");
   const kind = isVideo ? "live wallpaper" : `${(artwork.device || "").toLowerCase()} wallpaper`.trim();
+  const named = (artwork.title || "").trim();
+  const name = nameOf(artwork, isVideo, kind);
   const tags = (artwork.keywords || []).slice(0, 6).join(", ");
-  const description = `${free ? "Free" : "Premium"} ${kind} on Artverse${tags ? ` · ${tags}` : ""}. Open it to preview and download.`;
+  const description = `${free ? "Free" : "Premium"} ${kind}${named ? ` \u201c${named}\u201d` : ""} on Artverse, a digital art and wallpaper platform${tags ? `. Themes: ${tags}` : ""}. Preview and download it.`;
   return {
     title: `${name} | Artverse`, description, url: `${origin}/artwork/${artworkRef(artwork)}`,
     image: isVideo ? null : artwork.imageURL, video: isVideo ? artwork.imageURL : null,
+    imageAlt: `${name} - ${free ? "free" : "premium"} ${kind} by Artverse`,
     width: artwork.width, height: artwork.height, siteName: "Artverse",
   };
 };
@@ -60,12 +73,12 @@ export const metaTags = (m) => [
   tag("property", "og:title", m.title),
   tag("property", "og:description", m.description),
   tag("property", "og:url", m.url),
-  ...(m.image ? [tag("property", "og:image", m.image), ...(m.width && m.height ? [tag("property", "og:image:width", m.width), tag("property", "og:image:height", m.height)] : [])] : []),
+  ...(m.image ? [tag("property", "og:image", m.image), ...(m.imageAlt ? [tag("property", "og:image:alt", m.imageAlt)] : []), ...(m.width && m.height ? [tag("property", "og:image:width", m.width), tag("property", "og:image:height", m.height)] : [])] : []),
   ...(m.video ? [tag("property", "og:video", m.video), tag("property", "og:video:type", "video/mp4")] : []),
   tag("name", "twitter:card", m.image ? "summary_large_image" : "summary"),
   tag("name", "twitter:title", m.title),
   tag("name", "twitter:description", m.description),
-  ...(m.image ? [tag("name", "twitter:image", m.image)] : []),
+  ...(m.image ? [tag("name", "twitter:image", m.image), ...(m.imageAlt ? [tag("name", "twitter:image:alt", m.imageAlt)] : [])] : []),
 ].join("\n    ");
 
 // Puts the tags into the website's own HTML. Tags the shell already has (the homepage title, description and

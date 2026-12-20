@@ -20,3 +20,11 @@ export const POLICIES_UPDATED = '13 December 2026';
 // How long a bought Premium artwork can be downloaded again. This only DESCRIBES the rule in the Terms.
 // The rule itself is REDOWNLOAD_DAYS in backend/index.js, keep the two the same.
 export const REDOWNLOAD_DAYS = 30;
+
+// The public address of the website. Canonical links and og:url use it, so the old Render address never appears in search results.
+// Keep it the same as DEFAULT_CANONICAL_ORIGIN in backend/seo.js.
+export const SITE_ORIGIN = 'https://artversestore.in';
+
+// The homepage's title and description. They are also written in index.html (for crawlers that do not run scripts), keep the two the same.
+export const HOME_TITLE = 'Artverse - Digital Art & Wallpapers for Mobile and Desktop';
+export const HOME_DESCRIPTION = 'Artverse is a creator-owned digital art and wallpaper platform. Browse free and premium wallpapers for phones and desktops, preview each artwork and download it.';

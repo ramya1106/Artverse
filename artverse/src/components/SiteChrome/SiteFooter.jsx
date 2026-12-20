@@ -56,6 +56,8 @@ const SiteFooter = ({ onScrollTo }) => {
             {exploreLink('latest-drops', 'Latest Drops')}
             {exploreLink('gallery-section', 'Top')}
             {exploreLink('gallery-section', 'Premium')}
+            <FooterLinkItem><Link to="/wallpapers/mobile">Mobile Wallpapers</Link></FooterLinkItem>
+            <FooterLinkItem><Link to="/wallpapers/desktop">Desktop Wallpapers</Link></FooterLinkItem>
           </FooterLinks>
         </FooterCol>
 

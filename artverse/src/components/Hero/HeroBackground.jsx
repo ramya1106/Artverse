@@ -1,10 +1,11 @@
-// The hero background (laptops and desktops only): a dark base picture, a second picture that is
-// revealed in a soft trail under the cursor on the right half, and slow embers and smoke on the left.
+// The hero background: a dark base picture (the upper picture), a second picture that is revealed in a soft
+// trail under the cursor on the right half, and slow embers and smoke.
 // It is drawn on one canvas that sits behind the hero content and never receives clicks.
 //
-// On phones the layer is hidden by CSS and nothing is drawn here, so the hero shows the same default
-// background as the other sections. It also stops drawing when the hero is scrolled out of view or the
-// tab is hidden, and uses a lower pixel density.
+// Laptops and desktops get all of it, exactly as before. Phones (width up to MOBILE_MAX_WIDTH) get the same base
+// picture with a darker scrim so the text stays readable, and a lighter set of embers and smoke across the whole width.
+// They never load or draw the cursor picture and ignore the pointer, because a phone has no cursor.
+// It also stops drawing when the hero is scrolled out of view or the tab is hidden, and uses a lower pixel density.
 
 import { useEffect, useRef } from 'react';
 import { useTheme } from 'styled-components';
@@ -21,6 +22,9 @@ const SPARK_COUNT      = 60;
 const SMOKE_COUNT      = 18;
 const EMBER_GLOW       = 0.16;
 const PUSH_RADIUS      = 170;
+const MOBILE_SPARKS    = 24;    // phones: fewer embers and smoke clouds, spread over the whole width
+const MOBILE_SMOKE     = 7;
+const MOBILE_SCRIM     = 'rgba(0,0,0,0.3)'; // extra darkening on phones, the text sits over the whole picture
 
 const hexToRgb = (hex) => {
   const n = parseInt(hex.replace('#', ''), 16);
@@ -84,13 +88,39 @@ const HeroBackground = ({ heroRef, copyRef }) => {
     const mouse = { x: 0, y: 0 };
     const smooth = { x: 0, y: 0 };
 
+    // mobile is true while the hero is phone sized (the same breakpoint as the CSS)
+    let mobile = hero.clientWidth > 0 && hero.clientWidth <= MOBILE_MAX_WIDTH;
+    const sideOf = (x) => (mobile ? 0 : rightness(x, width)); // phones: the left side (ember) behaviour everywhere
+
     const base = new Image();
     const reveal = new Image();
+    let revealRequested = false;
     base.src = BASE_IMAGE_URL;
-    reveal.src = REVEAL_IMAGE_URL;
     base.onerror = () => console.warn('Hero base background failed to load.');
     reveal.onerror = () => console.warn('Hero reveal background failed to load.');
-    base.onload = reveal.onload = () => { dirty = true; };
+    // The cursor picture is only requested when it can be used, so phones never download it
+    const requestReveal = () => { if (!revealRequested) { revealRequested = true; reveal.src = REVEAL_IMAGE_URL; } };
+    if (!mobile) requestReveal();
+
+    // Phones draw the picture, the shading and the scrim once into this layer, then only copy it each frame
+    const baseLayer = document.createElement('canvas');
+    let baseLayerReady = false;
+    const paintBaseLayer = () => {
+      baseLayer.width = canvas.width;
+      baseLayer.height = canvas.height;
+      const g = baseLayer.getContext('2d');
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      g.fillStyle = theme.colors.black;
+      g.fillRect(0, 0, width, height);
+      baseLayerReady = !!(base.complete && base.naturalWidth);
+      if (baseLayerReady) g.drawImage(base, ...cover(base, width, height));
+      g.fillStyle = OVERLAY;
+      g.fillRect(0, 0, width, height);
+      g.fillStyle = MOBILE_SCRIM;
+      g.fillRect(0, 0, width, height);
+    };
+    base.onload = () => { baseLayerReady = false; dirty = true; };
+    reveal.onload = () => { dirty = true; };
 
     // One soft smoke cloud sprite per colour, drawn once and reused
     const puffs = [`${dR},${dG},${dB}`, `${rR},${rG},${rB}`, '48,30,42'].map((rgb) => {
@@ -110,7 +140,7 @@ const HeroBackground = ({ heroRef, copyRef }) => {
     });
 
     const newSmoke = (i) => ({
-      x: Math.pow(Math.random(), 1.5) * width * 0.55,
+      x: Math.pow(Math.random(), 1.5) * width * (mobile ? 0.95 : 0.55),
       y: height * (1 - Math.pow(Math.random(), 1.6) * 0.8),
       r: height * (0.12 + Math.random() * 0.18),
       puff: puffs[i % puffs.length],
@@ -119,7 +149,7 @@ const HeroBackground = ({ heroRef, copyRef }) => {
     });
 
     const newSpark = (anywhere) => ({
-      x: Math.pow(Math.random(), 1.7) * width * 0.7,
+      x: Math.pow(Math.random(), 1.7) * width * (mobile ? 1 : 0.7),
       y: anywhere ? Math.random() * height : height + 10,
       vx: 0.05 + Math.random() * 0.2,
       vy: -(0.15 + Math.random() * 0.45),
@@ -128,10 +158,10 @@ const HeroBackground = ({ heroRef, copyRef }) => {
       phase: Math.random() * Math.PI * 2,
     });
 
-    // Only run on larger screens, while the hero is on screen and the tab is visible
+    // Only run while the hero is on screen and the tab is visible
     let onScreen = true;
     const sync = () => {
-      const should = onScreen && !document.hidden && width > MOBILE_MAX_WIDTH;
+      const should = onScreen && !document.hidden && width > 0;
       if (should && !running) { running = true; dirty = true; frame = requestAnimationFrame(draw); }
       else if (!should && running) { running = false; if (frame) cancelAnimationFrame(frame); frame = null; }
     };
@@ -141,8 +171,10 @@ const HeroBackground = ({ heroRef, copyRef }) => {
       height = hero.clientHeight;
       if (!width || !height) return;
 
-      // On phones the layer is hidden, so skip allocating anything and make sure drawing is stopped
-      if (width <= MOBILE_MAX_WIDTH) { sync(); return; }
+      mobile = width <= MOBILE_MAX_WIDTH;
+      if (!mobile) requestReveal(); // a phone turned into a wide window (or a window made wider) starts using the cursor picture
+      if (mobile) { pointerInside = false; trail = []; flames = []; } // no cursor effects on phones
+      baseLayerReady = false;
 
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
@@ -151,8 +183,8 @@ const HeroBackground = ({ heroRef, copyRef }) => {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       maskCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
       headRadius = Math.max(65, Math.min(width, height) * 0.12);
-      smoke = Array.from({ length: SMOKE_COUNT }, (_, i) => newSmoke(i));
-      sparks = Array.from({ length: SPARK_COUNT }, () => newSpark(true));
+      smoke = Array.from({ length: mobile ? MOBILE_SMOKE : SMOKE_COUNT }, (_, i) => newSmoke(i));
+      sparks = Array.from({ length: mobile ? MOBILE_SPARKS : SPARK_COUNT }, () => newSpark(true));
 
       // The area covered by the eyebrow, title, text and buttons. Sparks dim behind it so the text stays clear.
       if (copy && copy.firstElementChild && copy.lastElementChild) {
@@ -168,17 +200,19 @@ const HeroBackground = ({ heroRef, copyRef }) => {
         };
       }
       dirty = true;
-      sync(); // start drawing when the screen grows past the mobile breakpoint
+      sync();
     };
 
     const drawEmbers = (time) => {
-      // Darken the picture on the left, fading out gradually towards the right
-      const shade = ctx.createLinearGradient(0, 0, width * 0.75, 0);
-      shade.addColorStop(0, `rgba(${BLACK},0.97)`);
-      shade.addColorStop(0.45, `rgba(${BLACK},0.84)`);
-      shade.addColorStop(1, `rgba(${BLACK},0)`);
-      ctx.fillStyle = shade;
-      ctx.fillRect(0, 0, width, height);
+      // Darken the picture on the left, fading out gradually towards the right (phones have the scrim in the base layer instead)
+      if (!mobile) {
+        const shade = ctx.createLinearGradient(0, 0, width * 0.75, 0);
+        shade.addColorStop(0, `rgba(${BLACK},0.97)`);
+        shade.addColorStop(0.45, `rgba(${BLACK},0.84)`);
+        shade.addColorStop(1, `rgba(${BLACK},0)`);
+        ctx.fillStyle = shade;
+        ctx.fillRect(0, 0, width, height);
+      }
 
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
@@ -198,13 +232,13 @@ const HeroBackground = ({ heroRef, copyRef }) => {
         }
         m.ox += (tx - m.ox) * 0.04;
         m.oy += (ty - m.oy) * 0.04;
-        ctx.globalAlpha = (0.14 + near * 0.6) * (1 - rightness(x, width) * 0.8);
+        ctx.globalAlpha = (0.14 + near * 0.6) * (1 - sideOf(x) * 0.8);
         ctx.drawImage(m.puff, x + m.ox - m.r, y + m.oy - m.r, m.r * 2, m.r * 2);
       }
       ctx.globalAlpha = 1;
 
       // Soft warm glow that follows the cursor on the left
-      const target = pointerInside ? 1 - rightness(smooth.x, width) : 0;
+      const target = pointerInside ? 1 - sideOf(smooth.x) : 0;
       glowLevel += (target - glowLevel) * 0.06;
       if (glowLevel > 0.01) {
         const r = headRadius * 1.9;
@@ -220,7 +254,7 @@ const HeroBackground = ({ heroRef, copyRef }) => {
       // Moving the cursor on the left throws off embers
       if (pointerInside && !still) {
         const moved = Math.hypot(mouse.x - lastX, mouse.y - lastY);
-        const side = 1 - rightness(mouse.x, width);
+        const side = 1 - sideOf(mouse.x);
         if (moved > 3 && Math.random() < side) {
           for (let i = 0; i < 2 && flames.length < 70; i++) {
             flames.push({ x: mouse.x, y: mouse.y, vx: (Math.random() - 0.5) * 2.2, vy: -0.3 - Math.random() * 1.6, life: 1 });
@@ -265,7 +299,7 @@ const HeroBackground = ({ heroRef, copyRef }) => {
           if (s.y < -10) sparks[i] = newSpark(false);
         }
         const px = s.x + s.ox, py = s.y + s.oy;
-        let alpha = (0.4 + 0.25 * Math.sin(time / 400 + s.phase) + near * 0.35) * (1 - rightness(px, width) * 0.85);
+        let alpha = (0.4 + 0.25 * Math.sin(time / 400 + s.phase) + near * 0.35) * (1 - sideOf(px) * 0.85);
         if (px > textBox.left && px < textBox.right && py > textBox.top && py < textBox.bottom) alpha *= 0.3;
         ctx.strokeStyle = `rgba(${uR},${Math.min(255, uG + 70)},${Math.min(255, uB + 50)},${Math.max(0, alpha)})`;
         ctx.lineWidth = s.size;
@@ -288,6 +322,14 @@ const HeroBackground = ({ heroRef, copyRef }) => {
 
       ctx.clearRect(0, 0, width, height);
       maskCtx.clearRect(0, 0, width, height);
+
+      if (mobile) {
+        if (!baseLayerReady && base.complete && base.naturalWidth) paintBaseLayer();
+        if (baseLayerReady) ctx.drawImage(baseLayer, 0, 0, width, height);
+        else { ctx.fillStyle = theme.colors.black; ctx.fillRect(0, 0, width, height); }
+        drawEmbers(time);
+        return; // phones: no cursor picture, no trail
+      }
 
       if (base.complete && base.naturalWidth) {
         ctx.drawImage(base, ...cover(base, width, height));
@@ -353,6 +395,7 @@ const HeroBackground = ({ heroRef, copyRef }) => {
     }
 
     const onMove = (e) => {
+      if (mobile) return; // phone sized: no cursor effects
       if (e.pointerType !== 'mouse' && e.pointerType !== 'pen') return; // no cursor effects on touch
       const rect = hero.getBoundingClientRect();
       mouse.x = e.clientX - rect.left;

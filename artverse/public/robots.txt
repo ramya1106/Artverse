@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /artverse/admin/
+Disallow: /artverse/payment/
+Disallow: /artverse/download/
+
+Sitemap: https://artversestore.in/sitemap.xml

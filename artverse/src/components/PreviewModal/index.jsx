@@ -42,6 +42,7 @@ import { usePricing, formatMoney } from '../../context/PricingContext';
 import ShareButton from '../ShareButton';
 import ArtworkPriceEditor from '../PriceFields/ArtworkPriceEditor';
 import { artworkUrl, copyText, shareLink } from '../../utils/shareLink';
+import { artworkAlt } from '../../utils/seo';
 
 // Loads Razorpay's checkout script the first time it is needed
 const loadRazorpayScript = () =>
@@ -401,13 +402,14 @@ const PreviewModal = ({ artwork, onClose, adminMode = false, onCategoryChange, o
               muted
               loop
               playsInline
+              aria-label={artworkAlt(artwork)}
               onContextMenu={blockContext}
             />
           ) : (
             <ModalImage
               $admin={adminMode}
               src={artwork.imageURL}
-              alt={`Artwork — ${artwork.category}`}
+              alt={artworkAlt(artwork)}
               onContextMenu={blockContext}
               draggable={false}
             />

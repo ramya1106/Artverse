@@ -18,7 +18,7 @@ export const HeroSection = styled.section`
   position: relative;
   isolation: isolate;
 
-  /* On mobile no background is set, so the hero shows the same default as the other sections */
+  /* On mobile the hero shows the same background picture as on desktop (see HeroBackground), without the cursor picture */
   @media (max-width: ${({ theme }) => theme.breakpoints.md}) {
     grid-template-columns: 1fr;
     min-height: calc(60vh - ${({ theme }) => theme.navHeight});
@@ -26,7 +26,7 @@ export const HeroSection = styled.section`
   }
 `;
 
-// Desktop and laptop only. Hidden on mobile.
+// The hero background. Phones get the upper picture and the glow and embers; laptops and desktops also get the cursor picture.
 export const BackgroundLayer = styled.div`
   position: absolute;
   inset: 0;
@@ -61,10 +61,6 @@ export const BackgroundLayer = styled.div`
       radial-gradient(ellipse at 58% 70%, rgba(231, 76, 60, 0.16), transparent 34%),
       radial-gradient(ellipse at 38% 18%, rgba(122, 31, 22, 0.34), transparent 42%);
     animation: ${emberBloom} 8s ease-in-out infinite alternate;
-  }
-
-  @media (max-width: ${({ theme }) => theme.breakpoints.md}) {
-    display: none;
   }
 
   @media (prefers-reduced-motion: reduce) {

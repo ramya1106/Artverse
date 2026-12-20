@@ -11,7 +11,8 @@ import PreviewModal from '../../components/PreviewModal';
 import usePageMeta from '../../hooks/usePageMeta';
 import { usePricing } from '../../context/PricingContext';
 import { fetchArtworkByRef } from '../../api';
-import { copyText, shareLink, artworkUrl } from '../../utils/shareLink';
+import { copyText, shareLink, artworkUrl, artworkPath } from '../../utils/shareLink';
+import { artworkAlt } from '../../utils/seo';
 import { Spinner } from '../../styles/shared';
 import { Main, Back, MediaBox, Side, Eyebrow, Title, Facts, Chips, KChip, Price, Actions, Primary, Ghost, Notice, Center } from './styledComponents';
 
@@ -37,7 +38,13 @@ const ArtworkPage = () => {
 
   const artwork = state.artwork;
   const name = artwork ? (artwork.title || (artwork.mediaType === 'video' ? 'Live wallpaper' : 'Digital artwork')) : 'Artwork';
-  usePageMeta(artwork ? `${name} | Artverse` : 'Artwork | Artverse', artwork ? `${artwork.category === 'Premium' ? 'Premium' : 'Free'} wallpaper on Artverse.` : 'Artwork on Artverse.');
+  // The server writes its own tags into the page's HTML (backend/share.js); this keeps the tab and the tags right while the visitor browses.
+  // The canonical address is the artwork's permanent link.
+  usePageMeta(
+    artwork ? `${name} | Artverse` : 'Artwork | Artverse',
+    artwork ? `${artwork.category === 'Premium' ? 'Premium' : 'Free'} ${artwork.mediaType === 'video' ? 'live' : (artwork.device || '').toLowerCase()} wallpaper on Artverse, a digital art and wallpaper platform. Preview and download it.` : 'Artwork on Artverse.',
+    artwork ? artworkPath(artwork) : undefined,
+  );
 
   const price = artwork ? priceOf(artwork) : null;
   const isVideo = artwork?.mediaType === 'video';
@@ -80,8 +87,8 @@ const ArtworkPage = () => {
           <>
             <MediaBox $tall={artwork.height > artwork.width} onContextMenu={(e) => e.preventDefault()}>
               {isVideo
-                ? <video src={artwork.imageURL} autoPlay muted loop playsInline />
-                : <img src={artwork.imageURL} alt={name} draggable={false} />}
+                ? <video src={artwork.imageURL} autoPlay muted loop playsInline aria-label={artworkAlt(artwork)} />
+                : <img src={artwork.imageURL} alt={artworkAlt(artwork)} draggable={false} />}
             </MediaBox>
             <Side>
               <Eyebrow>{artwork.category === 'Premium' ? 'Premium' : 'Free'} · {artwork.device}</Eyebrow>

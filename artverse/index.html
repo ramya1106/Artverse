@@ -3,10 +3,22 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Artverse - Premium Digital Art</title>
+    <title>Artverse - Digital Art &amp; Wallpapers for Mobile and Desktop</title>
     <link rel="icon" type="image/ico" href="https://res.cloudinary.com/bjcqidcr/image/upload/v1797439579/favicon.ico" />
     <link rel="apple-touch-icon" href="https://res.cloudinary.com/bjcqidcr/image/upload/v1797439579/favicon.ico" />
-    <meta name="description" content="Discover and download premium digital art and wallpapers on Artverse, a creator-owned art platform." />
+    <meta name="description" content="Artverse is a creator-owned digital art and wallpaper platform. Browse free and premium wallpapers for phones and desktops, preview each artwork and download it." />
+    <!-- No canonical link or og:url here on purpose: this one file is served for every page, so each page sets its own
+         (in the browser by usePageMeta, and in the server's HTML for artworks and wallpaper listings, see backend/share.js). -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Artverse" />
+    <meta property="og:title" content="Artverse - Digital Art &amp; Wallpapers for Mobile and Desktop" />
+    <meta property="og:description" content="Artverse is a creator-owned digital art and wallpaper platform. Browse free and premium wallpapers for phones and desktops, preview each artwork and download it." />
+    <meta property="og:image" content="https://res.cloudinary.com/bjcqidcr/image/upload/v1797057521/artverse-6b1c3815f9ba8d5773cfa76d.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Artverse - Digital Art &amp; Wallpapers for Mobile and Desktop" />
+    <meta name="twitter:description" content="Artverse is a creator-owned digital art and wallpaper platform. Browse free and premium wallpapers for phones and desktops, preview each artwork and download it." />
+    <meta name="twitter:image" content="https://res.cloudinary.com/bjcqidcr/image/upload/v1797057521/artverse-6b1c3815f9ba8d5773cfa76d.png" />
+    <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"Artverse","url":"https://artversestore.in/","description":"Artverse is a creator-owned digital art and wallpaper platform with free and premium wallpapers for mobile and desktop."}</script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <!-- Fonts are loaded here (not with @import in the JS styles) so they load reliably in production -->
@@ -14,6 +26,16 @@
   </head>
   <body>
     <div id="root"></div>
+    <noscript>
+      <h1>Artverse - digital art and wallpapers</h1>
+      <p>Artverse is a creator-owned digital art and wallpaper platform. This website needs JavaScript to show the gallery.</p>
+      <ul>
+        <li><a href="/wallpapers/mobile">Mobile wallpapers</a></li>
+        <li><a href="/wallpapers/desktop">Desktop wallpapers</a></li>
+        <li><a href="/about">About Artverse</a></li>
+        <li><a href="/contact">Contact</a></li>
+      </ul>
+    </noscript>
     <script type="module" src="/src/index.jsx"></script>
   </body>
 </html>

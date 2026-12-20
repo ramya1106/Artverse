@@ -1,5 +1,5 @@
 // The frame of every information page: navbar, a way back to the gallery, the title, the text, the footer.
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import SiteNavbar from '../SiteChrome/SiteNavbar';
 import SiteFooter from '../SiteChrome/SiteFooter';
 import usePageMeta from '../../hooks/usePageMeta';
@@ -8,7 +8,8 @@ import {
 } from './styledComponents';
 
 const InfoPage = ({ metaTitle, metaDescription, eyebrow, title, lead, updated, children }) => {
-  usePageMeta(metaTitle, metaDescription);
+  const { pathname } = useLocation();
+  usePageMeta(metaTitle, metaDescription, pathname);
   return (
     <InfoWrapper>
       <SiteNavbar />

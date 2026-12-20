@@ -24,6 +24,7 @@ import { parsePrice, toPaise, razorpayMode, checkoutSignatureValid, webhookSigna
 import { decideRegion, publicRegion, regionsFromBook, scaleBook, diffBooks, validateBook, buildArtworkPrice, artworkPrice, bookForArtwork, suggestArtworkBook, CURRENCIES, DEFAULT_REGION, REGIONS } from "./pricing.js";
 import { createPricingStore, VersionConflict } from "./pricingStore.js";
 import { artworkRef, parseArtworkRef, buildMeta, renderSharePage, fallbackSharePage, siteOrigin } from "./share.js";
+import { canonicalOrigin, buildSitemapXml, buildRobotsTxt, buildListingMeta, parseWallpaperRoute, noscriptList, injectIntoBody } from "./seo.js";
 import { detectCountry } from "./geo.js";
 import { createKeywordService, imageFacts, AiError } from "./aiKeywords.js";
 import { createLimiter } from "./limiter.js";
@@ -1304,24 +1305,80 @@ app.get("/artverse/artwork/:ref", async (req, res) => {
 
 app.get("/artwork/:ref", async (req, res) => {
   if (req.headers["x-artverse-shell"]) return res.status(404).type("text/plain").send("Not found");
-  const origin = siteOrigin(process.env) || `${req.protocol}://${req.get("host")}`;
+  // shellOrigin is where the website's files are hosted (fetched below). canonical is the public address that goes into the
+  // tags and that visitors on any other address are sent to (artversestore.in, never the old Render address).
+  const shellOrigin = siteOrigin(process.env) || `${req.protocol}://${req.get("host")}`;
+  const canonical = canonicalOrigin(process.env);
   res.set("Content-Type", "text/html; charset=utf-8");
   let shell = null;
-  try { shell = await fetchShell(origin); } catch (err) { console.warn("Share page: could not fetch the website page:", err.message); }
+  try { shell = await fetchShell(shellOrigin); } catch (err) { console.warn("Share page: could not fetch the website page:", err.message); }
   try {
     const id = parseArtworkRef(req.params.ref);
     const artwork = id ? await Gallery.findById(id) : null;
     // An invalid or deleted link answers 404 so search engines drop it. The website's own page still opens and shows
     // the friendly "not available" screen.
     if (!artwork) return res.status(404).send(shell || "<!doctype html><title>Artwork not available</title><p>This artwork is not available. <a href=\"/\">Go to Artverse</a></p>");
-    const meta = buildMeta(artwork, origin);
+    const meta = buildMeta(artwork, canonical);
     res.set("Cache-Control", "public, max-age=300");
-    res.send(shell ? renderSharePage(shell, meta, { origin: siteOrigin(process.env) }) : fallbackSharePage(meta, origin));
+    res.send(shell ? renderSharePage(shell, meta, { origin: canonical }) : fallbackSharePage(meta, canonical));
   } catch (err) {
     console.error("Share page error:", err.message);
     res.status(500).send(shell || "Could not load this page");
   }
 });
+
+// Search engine pages (see seo.js)
+//
+// GET /sitemap.xml                       every public page and every artwork, made fresh from the database at each request,
+//                                        so a new artwork appears and a deleted one disappears without any other step
+// GET /robots.txt                        the crawler rules and the sitemap address
+// GET /wallpapers/:device[/:category]    the website's own HTML with that listing's title and description (like /artwork/:ref)
+// The website's host must send these four paths to this server, because it would otherwise answer them with the React page.
+// The gallery has no draft state: everything in the gallery collection is public, and a deleted artwork is deleted.
+app.get("/sitemap.xml", async (req, res) => {
+  try {
+    const artworks = await Gallery.find({}, "title category device mediaType imageURL date_created").sort({ date_created: -1, _id: -1 });
+    res.set({ "Content-Type": "application/xml; charset=utf-8", "Cache-Control": "public, max-age=300" });
+    res.send(buildSitemapXml({ origin: canonicalOrigin(process.env), artworks }));
+  } catch (err) {
+    console.error("Sitemap error:", err.message);
+    res.status(500).type("text/plain").send("The sitemap could not be made right now");
+  }
+});
+
+app.get("/robots.txt", (req, res) => {
+  res.set({ "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "public, max-age=3600" });
+  res.send(buildRobotsTxt(canonicalOrigin(process.env)));
+});
+
+const sendWallpaperPage = async (req, res) => {
+  if (req.headers["x-artverse-shell"]) return res.status(404).type("text/plain").send("Not found");
+  const shellOrigin = siteOrigin(process.env) || `${req.protocol}://${req.get("host")}`;
+  const canonical = canonicalOrigin(process.env);
+  res.set("Content-Type", "text/html; charset=utf-8");
+  let shell = null;
+  try { shell = await fetchShell(shellOrigin); } catch (err) { console.warn("Listing page: could not fetch the website page:", err.message); }
+  const route = parseWallpaperRoute(req.params.device, req.params.category);
+  if (!route) return res.status(404).send(shell || "Not found");
+  try {
+    const filter = { device: route.device, ...(route.category ? { category: route.category } : {}) };
+    const latest = await Gallery.find(filter, "title keywords category device mediaType imageURL date_created").sort({ date_created: -1, _id: -1 }).limit(24);
+    const firstImage = latest.find((a) => a.mediaType !== "video" && a.imageURL)?.imageURL;
+    const meta = buildListingMeta(route, canonical, firstImage);
+    let html = shell ? renderSharePage(shell, meta, { origin: canonical }) : fallbackSharePage(meta, canonical);
+    if (shell) {
+      html = injectIntoBody(html, noscriptList(meta.title.replace(/ \| Artverse$/, ""), latest, canonical));
+      // A listing with nothing in it should not be indexed
+      if (!latest.length) html = html.replace(/<\/head>/i, `<meta name="robots" content="noindex, follow" />\n  </head>`);
+    }
+    res.set("Cache-Control", "public, max-age=300").send(html);
+  } catch (err) {
+    console.error("Listing page error:", err.message);
+    res.status(500).send(shell || "Could not load this page");
+  }
+};
+app.get("/wallpapers/:device", sendWallpaperPage);
+app.get("/wallpapers/:device/:category", sendWallpaperPage);
 
 
 // Start server

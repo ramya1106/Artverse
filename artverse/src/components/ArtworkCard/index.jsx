@@ -6,6 +6,8 @@ import { useState, useEffect, useCallback } from 'react';
 import { formatCompact } from '../../utils/formatCount';
 import PreviewModal from '../PreviewModal';
 import { usePricing } from '../../context/PricingContext';
+import { artworkPath } from '../../utils/shareLink';
+import { artworkAlt } from '../../utils/seo';
 import ShareButton from '../ShareButton';
 import {
   CardWrapper,
@@ -65,6 +67,7 @@ const CardFrame = ({ artwork, stats, onClick, fill, shareable }) => {
             loop
             playsInline
             $loaded={loaded}
+            aria-label={artworkAlt(artwork)}
             onCanPlay={() => setLoaded(true)}
             onContextMenu={blockContext}
           />
@@ -73,12 +76,24 @@ const CardFrame = ({ artwork, stats, onClick, fill, shareable }) => {
       ) : (
         <CardImage
           src={artwork.imageURL}
-          alt={artwork.category}
+          alt={artworkAlt(artwork)}
           className={loaded ? 'loaded' : ''}
           $cover={fill}
           onLoad={() => setLoaded(true)}
           onContextMenu={blockContext}
           draggable={false}
+        />
+      )}
+
+      {/* A real link to the artwork's own page, so search engines can follow it from the gallery. A plain click still opens the
+          preview exactly as before (the click goes on to the card), and ctrl/cmd/middle click opens the artwork page in a new tab. */}
+      {shareable && (
+        <a
+          href={artworkPath(artwork)}
+          aria-label={artworkAlt(artwork)}
+          draggable={false}
+          style={{ position: 'absolute', inset: 0 }}
+          onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) e.stopPropagation(); else e.preventDefault(); }}
         />
       )}
 

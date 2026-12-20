@@ -251,7 +251,7 @@ test("share page: crawler-style request gets the artwork's own tags in the HTML"
   assert.match(res.headers.get("content-type"), /text\/html/);
   assert.match(html, /<meta property="og:title" content="Sunset Over Hills \| Artverse"/);
   assert.match(html, /<meta property="og:image" content="https:\/\/cdn.test\/p.jpg"/);
-  assert.match(html, new RegExp(`<meta property="og:url" content="${process.env.SITE_URL.replace(/[.\/]/g, "\\$&")}/artwork/sunset-over-hills-${art._id}"`));
+  assert.match(html, new RegExp(`<meta property="og:url" content="https://artversestore\\.in/artwork/sunset-over-hills-${art._id}"`)); // the public address, not the address the shell is fetched from
   assert.match(html, /name="twitter:card" content="summary_large_image"/);
   assert.match(html, /<meta property="og:description"/);
   assert.equal(html.includes("Generic"), false); // the homepage's own tag was replaced
@@ -293,6 +293,67 @@ test("share JSON route: public, no login, with the visitor's price; 404 for bad 
 test("the shell-fetch loop guard answers 404", async () => {
   const res = await fetch(`${base}/artwork/${docs[0]._id}`, { headers: { "x-artverse-shell": "1" } });
   assert.equal(res.status, 404);
+});
+
+// ---------- SEO: sitemap, robots.txt, listing pages ----------
+test("sitemap.xml: real XML with the right content type, published artworks in, nothing private", async () => {
+  const art = mkDoc({ category: "Premium", title: "Sitemap Sunset", device: "Desktop", width: 1920, height: 1080 });
+  const res = await fetch(`${base}/sitemap.xml`, { headers: { accept: "text/html" } }); // even a browser-style request gets XML, never the React page
+  const xml = await res.text();
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("content-type"), /^application\/xml/);
+  assert.match(xml, /^<\?xml version="1.0"/);
+  assert.equal(xml.includes('<div id="root">'), false);
+  assert.match(xml, new RegExp(`<loc>https://artversestore\\.in/artwork/sitemap-sunset-${art._id}</loc>`));
+  assert.match(xml, /<loc>https:\/\/artversestore\.in\/<\/loc>/);
+  assert.match(xml, /<loc>https:\/\/artversestore\.in\/wallpapers\/desktop\/premium<\/loc>/);
+  assert.equal(/127\.0\.0\.1|localhost|onrender|originalKey|previewKey|admin|\/artverse\//.test(xml), false);
+});
+
+test("sitemap.xml follows the database: a removed artwork leaves it, a new one appears, no restart needed", async () => {
+  const art = mkDoc({ category: "Top", title: "Short Lived" });
+  assert.match(await (await fetch(`${base}/sitemap.xml`)).text(), new RegExp(`short-lived-${art._id}`));
+  docs.splice(docs.indexOf(art), 1); // the admin deleted it
+  assert.equal((await (await fetch(`${base}/sitemap.xml`)).text()).includes(String(art._id)), false);
+});
+
+test("sitemap.xml: a database failure is a plain 500, never a broken or HTML sitemap", async () => {
+  const original = Gallery.find;
+  Gallery.find = () => { throw new Error("db down"); };
+  try {
+    const res = await fetch(`${base}/sitemap.xml`);
+    assert.equal(res.status, 500);
+    assert.match(res.headers.get("content-type"), /text\/plain/);
+  } finally { Gallery.find = original; }
+});
+
+test("robots.txt is plain text and points to the sitemap", async () => {
+  const res = await fetch(`${base}/robots.txt`);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("content-type"), /^text\/plain/);
+  const txt = await res.text();
+  assert.match(txt, /Sitemap: https:\/\/artversestore\.in\/sitemap\.xml/);
+  assert.match(txt, /Disallow: \/admin/);
+});
+
+test("listing page: own title, description and canonical in the HTML; unknown listings are 404", async () => {
+  const original = Gallery.find;
+  const mobile = docs.filter((d) => d.device === "Mobile" && d.category === "Top");
+  Gallery.find = (filter) => { const rows = docs.filter((d) => (!filter?.device || d.device === filter.device) && (!filter?.category || d.category === filter.category)); const q = { sort: () => q, limit: () => q, then: (ok, bad) => Promise.resolve(rows).then(ok, bad) }; return q; };
+  try {
+    const res = await fetch(`${base}/wallpapers/mobile/top`);
+    const html = await res.text();
+    assert.equal(res.status, 200);
+    assert.match(html, /<title>Top Mobile Wallpapers \| Artverse<\/title>/);
+    assert.match(html, /<link rel="canonical" href="https:\/\/artversestore\.in\/wallpapers\/mobile\/top" \/>/);
+    assert.match(html, /<meta property="og:url" content="https:\/\/artversestore\.in\/wallpapers\/mobile\/top"/);
+    assert.equal(html.includes("Generic"), false);
+    assert.match(html, /<div id="root">/);
+    assert.ok(mobile.length === 0 || html.includes("<noscript>"));
+    assert.match(await (await fetch(`${base}/wallpapers/desktop`)).text(), /<title>Desktop Wallpapers/);
+    for (const bad of ["tablet", "mobile/epic", "mobile/top/extra"]) assert.equal((await fetch(`${base}/wallpapers/${bad}`)).status, 404, bad);
+    assert.equal((await fetch(`${base}/wallpapers/mobile`, { headers: { "x-artverse-shell": "1" } })).status, 404);
+  } finally { Gallery.find = original; }
 });
 
 // ---------- Upload form price validation (these are refused BEFORE any file goes to R2, so nothing is stored) ----------
