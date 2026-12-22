@@ -1,6 +1,6 @@
 // Receiving an uploaded file from the admin page.
 //
-// Limits: images up to 50 MB, videos (Live Wallpapers) up to 100 MB. MB here is what a file
+// Limits: images and videos (Live Wallpapers) up to 100 MB each. MB here is what a file
 // explorer shows (1 MB = 1024 x 1024 bytes), so a file shown as "100 MB" is never refused by mistake.
 // The same numbers are in artverse/src/data/uploadLimits.js for the check in the browser.
 //
@@ -17,7 +17,7 @@ import multer from "multer";
 import { StorageConfigError } from "./r2.js";
 
 const MB = 1024 * 1024;
-export const MAX_IMAGE_BYTES = 50 * MB;
+export const MAX_IMAGE_BYTES = 100 * MB;
 export const MAX_VIDEO_BYTES = 100 * MB;
 
 // Only used to build the messages

@@ -32,7 +32,7 @@ sharp.concurrency(2);
 // WHERE THE "100 megapixels" LIMIT CAME FROM: this constant (it was a fixed 100_000_000) is passed to Sharp as limitInputPixels
 // everywhere a picture is opened. It is our own number, not Sharp's: Sharp's default is 268,402,689 pixels (16383 x 16383,
 // the largest size libvips/JPEG/WEBP can address). The limit exists because a file's size says little about its pixels: a
-// 50 MB PNG of flat colour can hold 1,000+ megapixels, and decoding that needs several GB of memory ("decompression bomb").
+// 100 MB PNG of flat colour can hold 1,000+ megapixels, and decoding that needs several GB of memory ("decompression bomb").
 // It is now configurable with MAX_IMAGE_MEGAPIXELS and can never be set above Sharp's own ceiling. See docs/NEW_FEATURES.md.
 export const SHARP_PIXEL_CEILING = 268_402_689;
 export const DEFAULT_MAX_MEGAPIXELS = 200; // measured, see docs/NEW_FEATURES.md "Ver 6.1 > Large images"

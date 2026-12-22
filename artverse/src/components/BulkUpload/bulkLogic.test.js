@@ -16,8 +16,8 @@ test('files: only JPG, PNG and WEBP within the size limit, videos are sent to th
   assert.match(checkFile(file({ type: 'application/pdf' })), /Only JPG/);
   assert.match(checkFile(file({ type: 'image/gif' })), /Only JPG/);
   assert.match(checkFile(file({ size: 0 })), /empty/);
-  assert.match(checkFile(file({ size: 50 * 1024 * 1024 + 1 })), /up to 50 MB/);
-  assert.equal(checkFile(file({ size: 50 * 1024 * 1024 })), null);
+  assert.match(checkFile(file({ size: 100 * 1024 * 1024 + 1 })), /up to 100 MB/);
+  assert.equal(checkFile(file({ size: 100 * 1024 * 1024 })), null);
   assert.equal(fingerprintOf(file()), fingerprintOf(file()));
   assert.notEqual(fingerprintOf(file()), fingerprintOf(file({ lastModified: 2 })));
 });

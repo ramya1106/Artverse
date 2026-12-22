@@ -12,7 +12,7 @@ import { useTheme } from 'styled-components';
 import { BackgroundLayer, BackgroundCanvas } from './styledComponents';
 
 const BASE_IMAGE_URL   = 'https://res.cloudinary.com/bjcqidcr/image/upload/v1797057521/artverse-6b1c3815f9ba8d5773cfa76d.png';
-const REVEAL_IMAGE_URL = 'https://res.cloudinary.com/bjcqidcr/image/upload/v1797878818/Artverse_Shikamaru_Nara_lying_relaxed_on_his_back_in_a_vast_dan_08abc1d0-96ce-482f-bb70-3c1994971e23.png';
+const REVEAL_IMAGE_URL = 'https://res.cloudinary.com/bjcqidcr/image/upload/v1797057521/artverse-6b1c3a9df9ba8d5773cfa773.png';
 
 const MOBILE_MAX_WIDTH = 768;   // same as the theme's md breakpoint
 const MAX_DPR          = 1.5;

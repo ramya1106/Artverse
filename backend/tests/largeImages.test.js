@@ -50,7 +50,7 @@ const makeJpeg = async (name, width, height, extra = {}) => {
 const upload = async (file, fields) => {
   const form = new FormData();
   const buf = fs.readFileSync(file);
-  form.append("image", new Blob([buf], { type: file.endsWith(".png") ? "image/png" : "image/jpeg" }), path.basename(file));
+  form.append("image", new Blob([buf], { type: file.endsWith(".png") ? "image/png" : file.endsWith(".mp4") ? "video/mp4" : "image/jpeg" }), path.basename(file));
   for (const [k, v] of Object.entries(fields)) form.append(k, v);
   const res = await fetch(`${base}/artverse/upload`, { method: "POST", headers: ADMIN, body: form });
   return { status: res.status, body: await res.json() };
@@ -73,7 +73,7 @@ test("a normal image still uploads: original kept byte for byte, preview made", 
 
 test("a 120 megapixel JPEG (over the old 100 MP limit) is accepted; the original is identical in storage; the preview is 1000px", async () => {
   const file = await makeJpeg("mp120.jpg", 12000, 10000);
-  assert.ok(fs.statSync(file).size < 50 * 1024 * 1024, "test file must be within the 50 MB upload limit");
+  assert.ok(fs.statSync(file).size < 100 * 1024 * 1024, "test file must be within the 100 MB upload limit");
   const before = (await listOriginals()).length;
   const res = await upload(file, { device: "Desktop", category: "Premium", title: "big" });
   assert.equal(res.status, 200, JSON.stringify(res.body));
@@ -115,7 +115,7 @@ test("above the limit: clear 413 message, nothing stored, and the server stays u
   const files = [await makeJpeg("mp230.jpg", 23000, 10000)];
   const bomb = path.join(work, "bomb.png"); // a flat 25000 x 25000 (625 MP) PNG is only a few MB: the classic decompression bomb
   await sharp({ create: { width: 25000, height: 25000, channels: 3, background: { r: 1, g: 2, b: 3 } }, limitInputPixels: false }).png({ compressionLevel: 9 }).toFile(bomb);
-  assert.ok(fs.statSync(bomb).size < 50 * 1024 * 1024);
+  assert.ok(fs.statSync(bomb).size < 100 * 1024 * 1024);
   files.push(bomb);
   const originalsBefore = (await listOriginals()).length, publicBefore = (await listPublic()).length, savedBefore = saved.length;
   for (const file of files) {
@@ -132,12 +132,57 @@ test("above the limit: clear 413 message, nothing stored, and the server stays u
   assert.equal(health.status, 200); // still serving
 });
 
-test("files over 50 MB are still refused by the existing size limit", async () => {
-  const big = path.join(work, "huge.jpg");
-  fs.writeFileSync(big, Buffer.alloc(51 * 1024 * 1024, 1));
-  const res = await upload(big, { device: "Desktop", category: "Top" });
-  assert.ok([400, 413].includes(res.status), `${res.status} ${JSON.stringify(res.body)}`);
-  assert.match(res.body.error, /50 MB|too large|limit/i);
+// The exact boundary: 100 MB means 100 x 1024 x 1024 bytes, what a file explorer shows
+const LIMIT = 100 * 1024 * 1024;
+const padTo = (name, bytes) => { // a real JPEG with zero bytes after its end marker, which readers ignore
+  const file = path.join(work, name);
+  const jpg = fs.readFileSync(path.join(work, "pad-src.jpg"));
+  fs.writeFileSync(file, Buffer.concat([jpg, Buffer.alloc(bytes - jpg.length)]));
+  return file;
+};
+
+test("a real image of exactly 100 MB is accepted, the original in storage is identical and the preview is made", async () => {
+  fs.writeFileSync(path.join(work, "pad-src.jpg"), await sharp({ create: { width: 1600, height: 900, channels: 3, background: { r: 9, g: 80, b: 160 } } }).jpeg().toBuffer());
+  const file = padTo("exact100.jpg", LIMIT);
+  assert.equal(fs.statSync(file).size, LIMIT);
+  const before = (await listOriginals()).length;
+  const res = await upload(file, { device: "Desktop", category: "Top" });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.deepEqual([res.body.width, res.body.height], [1600, 900]);
+  assert.equal((await listOriginals()).length, before + 1);
+  const stored = await fetchKey("t-originals", saved.at(-1).get("originalKey")); // a path to the downloaded copy
+  assert.equal(fs.statSync(stored).size, LIMIT);
+  assert.ok(fs.readFileSync(stored).equals(fs.readFileSync(file)));
+});
+
+test("one byte over 100 MB is refused with a clear 413 and nothing is stored", async () => {
+  const file = padTo("over100.jpg", LIMIT + 1);
+  const originalsBefore = (await listOriginals()).length, publicBefore = (await listPublic()).length, savedBefore = saved.length;
+  const res = await upload(file, { device: "Desktop", category: "Top" });
+  assert.equal(res.status, 413, JSON.stringify(res.body));
+  assert.match(res.body.error, /Images can be up to 100 MB/);
+  assert.equal((await listOriginals()).length, originalsBefore);
+  assert.equal((await listPublic()).length, publicBefore);
+  assert.equal(saved.length, savedBefore);
+});
+
+test("an image between the old and new limit (60 MB) is accepted, and 100 MB of non-image data is refused as not an image, not as too large", async () => {
+  fs.writeFileSync(path.join(work, "pad-src.jpg"), await sharp({ create: { width: 800, height: 450, channels: 3, background: { r: 200, g: 20, b: 20 } } }).jpeg().toBuffer());
+  assert.equal((await upload(padTo("mb60.jpg", 60 * 1024 * 1024), { device: "Mobile", category: "Top" })).status, 200);
+  const junk = path.join(work, "junk100.jpg");
+  fs.writeFileSync(junk, Buffer.alloc(LIMIT, 1));
+  const res = await upload(junk, { device: "Mobile", category: "Top" });
+  assert.equal(res.status, 415, JSON.stringify(res.body)); // it passed the size check
+});
+
+test("the video limit is unchanged: exactly 100 MB passes the size check, one byte more is refused", async () => {
+  const ok = path.join(work, "v100.mp4"), over = path.join(work, "v100p1.mp4");
+  fs.writeFileSync(ok, Buffer.alloc(LIMIT, 2)); fs.writeFileSync(over, Buffer.alloc(LIMIT + 1, 2));
+  const resOver = await upload(over, { device: "Desktop", category: "Live Wallpapers" });
+  assert.equal(resOver.status, 413);
+  assert.match(resOver.body.error, /Videos can be up to 100 MB/);
+  const resOk = await upload(ok, { device: "Desktop", category: "Live Wallpapers" });
+  assert.notEqual(resOk.status, 413, JSON.stringify(resOk.body));
 });
 
 test("a file that is not a picture is still refused with the old message", async () => {

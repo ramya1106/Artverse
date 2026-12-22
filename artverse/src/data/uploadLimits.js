@@ -3,7 +3,7 @@
 // A "MB" here is what a file explorer shows (1024 x 1024 bytes), so a file shown as 100 MB is accepted.
 const MB = 1024 * 1024;
 
-export const MAX_IMAGE_MB = 50;
+export const MAX_IMAGE_MB = 100;
 export const MAX_VIDEO_MB = 100;
 export const MAX_IMAGE_BYTES = MAX_IMAGE_MB * MB;
 export const MAX_VIDEO_BYTES = MAX_VIDEO_MB * MB;

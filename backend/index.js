@@ -555,7 +555,7 @@ app.post("/artverse/admin/keywords/suggest", requireAdmin, receiveSuggestImage, 
   }
 });
 
-// The file is received by receiveUpload (uploads.js): images up to 50 MB, videos up to 100 MB.
+// The file is received by receiveUpload (uploads.js): images and videos up to 100 MB each.
 // It is saved as a temporary file and streamed to R2, and the temporary file is always deleted at
 // the end, whether the upload worked or not.
 app.post("/artverse/upload", requireAdmin, receiveUpload, async (req, res) => {

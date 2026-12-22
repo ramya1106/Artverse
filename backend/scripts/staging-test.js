@@ -13,8 +13,8 @@
 //   4. It prints two preview addresses (a dark and a light picture). Open them and look at the watermark.
 //   5. What the buckets send for the browser (CORS), so you know if the website may read the files.
 //
-// --large-image  also uploads a picture of about 48 MB, the biggest an artist can upload, and checks the
-//                original comes back byte for byte. This is the real test of the 50 MB limit.
+// --large-image  also uploads a picture of about 93 MB (5700 x 5700), close to the biggest an artist can upload (100 MB),
+//                and checks the original comes back byte for byte. This is the real test of the 100 MB image limit.
 // --large-video  also uploads a 100 MB file as a video and checks that it is served with range support,
 //                which video playback needs. This is the real test of the 100 MB limit.
 // Both need a good connection and take a few minutes.
@@ -129,7 +129,7 @@ export const runStaging = async (args, ctx) => {
 
     // The biggest image
     if (args["large-image"]) {
-      const side = Number(args["large-side"]) || 4000;
+      const side = Number(args["large-side"]) || 5700;
       ctx.log(`\nBuilding a ${side} x ${side} noise picture and uploading it (this can take a few minutes)...`);
       const file = path.join(tmp, "large.png");
       fs.writeFileSync(file, makeNoisePng(side, side));

@@ -341,7 +341,7 @@ const BulkUpload = () => {
         onClick={() => inputRef.current?.click()}
       >
         <DropText>{items.length ? 'Add more pictures: drop them here or ' : 'Drop many pictures here or '}<span>browse files</span></DropText>
-        {!items.length && <DropHint>JPG, PNG or WEBP, up to 50 MB each. Hundreds at once are fine. Videos use the Upload Post tab.</DropHint>}
+        {!items.length && <DropHint>JPG, PNG or WEBP, up to {MAX_IMAGE_MB} MB each. Hundreds at once are fine. Videos use the Upload Post tab.</DropHint>}
         <HiddenInput ref={inputRef} type="file" multiple accept={BULK_IMAGE_TYPES.join(',')} onClick={(e) => e.stopPropagation()}
           onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
       </DropArea>
