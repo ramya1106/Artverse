@@ -311,7 +311,12 @@ else if (process.env.NODE_ENV === "production")
 // The raw body is saved because the Razorpay webhook signature is checked against the exact bytes.
 app.use(express.json({ verify: (req, res, buf) => { req.rawBody = buf; } }));
 // Set CLIENT_ORIGIN to the real website URL when deploying.
-app.use(cors({ origin: process.env.CLIENT_ORIGIN || "http://localhost:5173" }));
+// CLIENT_ORIGIN may hold one address or several separated by commas. The two custom domain addresses are always allowed too.
+const allowedOrigins = [...new Set([
+  ...(process.env.CLIENT_ORIGIN || "http://localhost:5173").split(",").map((o) => o.trim().replace(/\/+$/, "")).filter(Boolean),
+  "https://artversestore.in", "https://www.artversestore.in",
+])];
+app.use(cors({ origin: allowedOrigins }));
 
 // Admin auth
 // Login details come from .env (ADMIN_USERNAME and ADMIN_PASSWORD_HASH).
