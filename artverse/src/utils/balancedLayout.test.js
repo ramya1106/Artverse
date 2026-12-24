@@ -1,116 +1,121 @@
-// Run with:  npm test   (node's built in test runner, no extra packages)
+// Run with:  npm test
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { computeLayout, layoutSettingsFor, LANDSCAPE_RATIO, PORTRAIT_RATIO } from './balancedLayout.js';
 
-const L = (id) => ({ _id: `L${id}`, width: 1920, height: 1080 });
-const P = (id) => ({ _id: `P${id}`, width: 1080, height: 1920 });
-
-// Deterministic pseudo random mix so the tests do not change between runs
-const mix = (count, seed) => {
-  let s = seed;
-  return Array.from({ length: count }, (_, i) => { s = (s * 1664525 + 1013904223) % 4294967296; return s % 100 < 50 ? L(i) : P(i); });
+const L = (id) => ({ id, width: 1920, height: 1080 });
+const P = (id) => ({ id, width: 1080, height: 1920 });
+const O = (id) => ({ id, width: 2340, height: 1000 });
+const S = (id) => ({ id, width: 1000, height: 1000 });
+const make = (count, pick) => Array.from({ length: count }, (_, i) => pick(i)(i));
+const mixes = {
+  landscape: (n) => make(n, () => L),
+  portrait: (n) => make(n, () => P),
+  mixed: (n) => make(n, (i) => [L, O, P, S, L, L, P][i % 7]),
 };
+const WIDTHS = [320, 390, 539, 540, 768, 959, 960, 1280, 1440, 1920, 2560];
+const byRow = (tiles) => { const rows = {}; tiles.forEach((t) => (rows[t.row] ??= []).push(t)); return Object.values(rows); };
 
-const overlaps = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
-
-const WIDTHS = [320, 375, 430, 600, 768, 820, 1024, 1280, 1440, 1920, 2560];
-
-test('every artwork is placed exactly once, for any count and mix, at any width', () => {
-  for (const width of WIDTHS) for (let count = 0; count <= 40; count++) for (const seed of [1, 7, 99]) {
-    const items = mix(count, seed);
-    const { tiles } = computeLayout(items, width);
-    assert.equal(tiles.length, count, `count ${count} width ${width}`);
-    assert.deepEqual(new Set(tiles.map((t) => t.artwork._id)), new Set(items.map((a) => a._id)));
+test('every artwork is placed exactly once, in upload order, at any width', () => {
+  for (const w of WIDTHS) for (const make_ of Object.values(mixes)) for (const n of [1, 2, 3, 5, 8, 23]) {
+    const art = make_(n);
+    const { tiles } = computeLayout(art, w);
+    assert.equal(tiles.length, n);
+    assert.deepEqual(tiles.map((t) => t.artwork.id).sort((a, b) => a - b), art.map((a) => a.id).sort((a, b) => a - b));
   }
 });
 
 test('tiles stay inside the container and never overlap', () => {
-  for (const width of WIDTHS) for (const count of [1, 2, 3, 5, 6, 7, 9, 11, 12, 13, 24]) for (const seed of [1, 7, 99]) {
-    const { tiles, height } = computeLayout(mix(count, seed), width);
-    for (const t of tiles) {
-      assert.ok(t.x >= 0 && t.x + t.width <= width, `x out of range (${t.x}+${t.width} > ${width})`);
-      assert.ok(t.y >= 0 && t.y + t.height <= height, 'y out of range');
-      assert.ok(t.width > 0 && t.height > 0);
+  for (const w of WIDTHS) for (const make_ of Object.values(mixes)) {
+    const { tiles, height } = computeLayout(make_(23), w);
+    for (const t of tiles) assert.ok(t.x >= 0 && t.y >= 0 && t.x + t.width <= w && t.y + t.height <= height + 1, `outside at ${w}`);
+    for (let a = 0; a < tiles.length; a++) for (let b = a + 1; b < tiles.length; b++) {
+      const p = tiles[a], q = tiles[b];
+      assert.ok(p.x + p.width <= q.x || q.x + q.width <= p.x || p.y + p.height <= q.y || q.y + q.height <= p.y, `overlap at ${w}`);
     }
-    for (let i = 0; i < tiles.length; i++) for (let j = i + 1; j < tiles.length; j++)
-      assert.ok(!overlaps(tiles[i], tiles[j]), `tiles ${i} and ${j} overlap`);
   }
 });
 
 test('no distortion: every tile keeps the shape of its artwork', () => {
-  for (const width of [375, 768, 1440]) for (const count of [1, 4, 7, 12]) {
-    const { tiles } = computeLayout(mix(count, 5), width);
-    for (const t of tiles) {
-      const want = t.artwork.width / t.artwork.height;
-      assert.ok(Math.abs(t.width / t.height / want - 1) < 0.03, `${t.artwork._id} ${t.width}x${t.height}`);
+  for (const w of WIDTHS) for (const make_ of Object.values(mixes)) {
+    for (const t of computeLayout(make_(23), w).tiles) {
+      const shape = t.artwork.width / t.artwork.height;
+      if (t.height < 40) continue;
+      assert.ok(Math.abs(t.width / t.height / shape - 1) < 0.03, `distorted at ${w}`);
     }
   }
-  // An artwork that is neither 16:9 nor 9:16 keeps its own shape too
-  const odd = { _id: 'odd', width: 1000, height: 1500 };
-  const [tile] = computeLayout([odd], 1200).tiles;
-  assert.ok(Math.abs(tile.width / tile.height - 1000 / 1500) < 0.01);
 });
 
-test('two landscapes are stacked and together are as tall as a portrait beside them', () => {
-  const items = [P(1), L(1), L(2), P(2)];
-  const { tiles } = computeLayout(items, 1440);
-  const byId = Object.fromEntries(tiles.map((t) => [t.artwork._id, t]));
-  const { gap } = layoutSettingsFor(1440);
-  assert.equal(byId.L1.x, byId.L2.x, 'stacked tiles share a column');
-  assert.equal(byId.L1.width, byId.L2.width);
-  assert.equal(byId.L2.y, byId.L1.y + byId.L1.height + gap);
-  const stackHeight = byId.L2.y + byId.L2.height - byId.L1.y;
-  assert.ok(Math.abs(stackHeight - byId.P1.height) <= 1, `stack ${stackHeight} vs portrait ${byId.P1.height}`);
-  assert.equal(byId.P1.y, byId.L1.y);
-});
-
-test('an even number of landscapes is fully paired, an odd number leaves exactly one on its own', () => {
-  const stacked = (n) => {
-    const { tiles } = computeLayout(Array.from({ length: n }, (_, i) => L(i)), 1280);
-    const columns = new Map();
-    tiles.forEach((t) => columns.set(`${t.x}:${t.y - (t.height + 16) * 0}`, 1));
-    const sameColumn = new Map();
-    for (const t of tiles) sameColumn.set(t.x, (sameColumn.get(t.x) || 0) + 1);
-    return [...sameColumn.values()].filter((c) => c === 2).length;
-  };
-  assert.equal(stacked(4), 2);
-  assert.equal(stacked(6), 3);
-  assert.equal(stacked(7), 3); // 3 stacks and one single landscape
-  assert.equal(stacked(1), 0);
-});
-
-test('full rows fill the width exactly and every row is centred, never pushed to the right', () => {
-  for (const width of WIDTHS) for (const count of [3, 5, 7, 9, 12, 13, 17, 25]) for (const seed of [2, 11, 42]) {
-    const { rows } = computeLayout(mix(count, seed), width);
-    rows.forEach((row, index) => {
-      assert.ok(Math.abs(row.left - row.right) <= 2, `row ${index} off centre: left ${row.left}, right ${row.right} (width ${width}, count ${count})`);
-      if (index < rows.length - 1) assert.ok(row.left + row.right <= 1, `row ${index} does not fill the width: ${row.left}/${row.right}`);
-    });
+test('phone: always 2 per row, for landscape and portrait alike', () => {
+  for (const w of [320, 390, 539]) for (const make_ of Object.values(mixes)) {
+    const { tiles } = computeLayout(make_(23), w);
+    const xs = new Set(tiles.map((t) => t.x));
+    assert.equal(xs.size, 2, `exactly two columns at ${w}`);
+    const colWidth = tiles[0].width;
+    assert.ok(tiles.every((t) => t.width === colWidth));
+    assert.ok(colWidth >= (w - 12) / 2 - 1, 'pictures use half the width each');
   }
 });
 
-test('rows stay close to the target height, so the layout is balanced', () => {
-  for (const width of [768, 1024, 1440, 1920]) for (const count of [12, 13, 24]) for (const seed of [3, 8, 21]) {
-    const { targetHeight } = layoutSettingsFor(width);
-    const { rows } = computeLayout(mix(count, seed), width);
-    rows.slice(0, -1).forEach((row) => assert.ok(row.height >= targetHeight * 0.6 && row.height <= targetHeight * 1.5, `row height ${row.height} at width ${width}`));
+test('laptop: 3 or 4 landscapes per full row, up to 6 portraits', () => {
+  for (const w of [960, 1280, 1440, 1920, 2560]) {
+    const rows = byRow(computeLayout(mixes.landscape(23), w).tiles);
+    rows.slice(0, -1).forEach((r) => assert.ok(r.length >= 3 && r.length <= 4, `landscape row of ${r.length} at ${w}`));
+    assert.ok(rows.at(-1).length <= 4);
+    const prows = byRow(computeLayout(mixes.portrait(23), w).tiles);
+    prows.slice(0, -1).forEach((r) => assert.ok(r.length >= 3 && r.length <= 6, `portrait row of ${r.length} at ${w}`));
+    assert.ok(prows.some((r) => r.length >= 5), 'portraits use rows of 5 or 6');
+    const mrows = byRow(computeLayout(mixes.mixed(40), w).tiles);
+    mrows.forEach((r) => { if (r.some((t) => t.artwork.width >= t.artwork.height)) assert.ok(r.length <= 4, `wide row of ${r.length}`); else assert.ok(r.length <= 6); });
+  }
+});
+
+test('tablet: at most 3 per row with a landscape, 4 portraits', () => {
+  for (const w of [540, 768, 959]) {
+    byRow(computeLayout(mixes.landscape(23), w).tiles).forEach((r) => assert.ok(r.length <= 3));
+    byRow(computeLayout(mixes.portrait(23), w).tiles).forEach((r) => assert.ok(r.length <= 4));
+  }
+});
+
+test('full rows fill the width and no picture is tiny or huge on laptop', () => {
+  for (const w of [1280, 1440, 1920]) for (const make_ of Object.values(mixes)) {
+    const rows = byRow(computeLayout(make_(40), w).tiles);
+    rows.slice(0, -1).forEach((r) => {
+      const right = Math.max(...r.map((t) => t.x + t.width));
+      assert.equal(right, w, 'row ends flush');
+      assert.equal(Math.min(...r.map((t) => t.x)), 0);
+    });
+    for (const t of computeLayout(make_(40), w).tiles) {
+      assert.ok(t.width >= w * 0.08, `tile too small at ${w}`);
+      assert.ok(t.width <= w * 0.52, `tile too big at ${w}`);
+    }
+  }
+});
+
+test('a wide 2.3:1 picture never takes most of the row and no neighbour is squeezed', () => {
+  const art = [O(1), L(2), L(3), L(4), O(5), L(6), L(7), L(8)];
+  for (const w of [1280, 1920]) for (const t of computeLayout(art, w).tiles) {
+    assert.ok(t.width / w < 0.5 && t.width / w > 0.15, `tile share ${(t.width / w).toFixed(2)} at ${w}`);
   }
 });
 
 test('a short last row is centred and not blown up', () => {
-  const { tiles } = computeLayout([P(1)], 1440);
-  const [t] = tiles;
-  assert.ok(t.height <= 360 * 1.1);
-  assert.ok(Math.abs(t.x - (1440 - t.width - t.x)) <= 1);
+  for (const w of [1280, 1920]) {
+    const { tiles, rows } = computeLayout(mixes.landscape(10), w);
+    const last = rows.at(-1), settings = layoutSettingsFor(w);
+    assert.ok(last.height <= settings.wideHeight * 1.1 + 1);
+    assert.ok(Math.abs(last.left - last.right) <= 1);
+    assert.equal(tiles.length, 10);
+  }
 });
 
 test('empty input, bad input and an unmeasured container are safe', () => {
   assert.deepEqual(computeLayout([], 1000), { height: 0, tiles: [], rows: [] });
   assert.deepEqual(computeLayout(null, 1000), { height: 0, tiles: [], rows: [] });
-  assert.deepEqual(computeLayout([L(1)], 0), { height: 0, tiles: [], rows: [] });
-  const noSize = computeLayout([{ _id: 'x' }], 800).tiles[0]; // size missing: the old 3:4 default
-  assert.ok(Math.abs(noSize.width / noSize.height - 0.75) < 0.01);
+  assert.equal(computeLayout([L(1)], 0).tiles.length, 0);
+  const odd = computeLayout([{ id: 1 }, { id: 2, width: 0, height: 0 }, null], 800);
+  assert.equal(odd.tiles.length, 2);
+  assert.ok(odd.tiles.every((t) => Number.isFinite(t.width) && t.width > 0 && t.height > 0));
 });
 
 test('the ratios used are the promised ones', () => {

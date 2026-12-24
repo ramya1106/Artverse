@@ -1,4 +1,4 @@
-import { DEVICES, SUBCATEGORIES } from '../../data/artworks';
+import { DEVICES, SUBCATEGORIES, SORT_OPTIONS } from '../../data/artworks';
 import {
   FilterBarWrapper,
   FilterInner,
@@ -8,18 +8,22 @@ import {
   SearchIcon,
   SearchInput,
   SearchClear,
+  SelectGroup,
   SelectWrap,
+  SortLabel,
   SubcategorySelect,
   SelectChevron,
 } from './styledComponents';
 
 // Two levels: Mobile or Desktop as tabs on top. Under them, on one line, the search box (when onSearchChange
-// is given) and on the right a dropdown with the subcategories of the chosen one.
+// is given) and on the right a dropdown with the subcategories of the chosen one, and (when onSortChange is given)
+// the "Sort by" dropdown.
 //
 // searchValue is the text in the box right now. The page decides when to search (after a short pause).
 const FilterBar = ({
   device, onDeviceChange,
   selectedCategory, onCategoryChange,
+  sort, onSortChange,
   searchValue = '', onSearchChange, onSearchSubmit,
 }) => (
   <FilterBarWrapper>
@@ -60,6 +64,23 @@ const FilterBar = ({
         </SearchBox>
       )}
 
+      <SelectGroup>
+      {onSortChange && (
+        <SelectWrap $sort>
+          <SortLabel>Sort by</SortLabel>
+          <SubcategorySelect
+            $sort
+            value={sort}
+            onChange={(e) => onSortChange(e.target.value)}
+            aria-label="Sort by"
+          >
+            {SORT_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>{o.label}</option>
+            ))}
+          </SubcategorySelect>
+          <SelectChevron viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></SelectChevron>
+        </SelectWrap>
+      )}
       <SelectWrap>
         <SubcategorySelect
           value={selectedCategory}
@@ -72,6 +93,7 @@ const FilterBar = ({
         </SubcategorySelect>
         <SelectChevron viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></SelectChevron>
       </SelectWrap>
+      </SelectGroup>
     </ControlsRow>
   </FilterBarWrapper>
 );

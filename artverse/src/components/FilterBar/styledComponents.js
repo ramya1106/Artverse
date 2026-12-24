@@ -52,6 +52,11 @@ export const ControlsRow = styled.div`
   align-items: center;
   gap: 0.75rem;
   padding: 0.6rem 0;
+
+  @media (max-width: ${({ theme }) => theme.breakpoints.sm}) {
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
 `;
 
 export const SearchBox = styled.div`
@@ -112,10 +117,47 @@ export const SearchClear = styled.button`
   &:hover { color: ${({ theme }) => theme.colors.text}; }
 `;
 
+// Holds the sort and subcategory dropdowns together on the right (they stay on the right even with no search box)
+export const SelectGroup = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex: none;
+  margin-left: auto;
+
+  /* Phones: search takes its own line, the two dropdowns share the line under it */
+  @media (max-width: ${({ theme }) => theme.breakpoints.sm}) {
+    flex: 1 1 100%;
+    gap: 0.5rem;
+    margin-left: 0;
+  }
+`;
+
 export const SelectWrap = styled.div`
   position: relative;
   flex: none;
-  margin-left: auto; /* stays on the right even when there is no search box */
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+
+  @media (max-width: ${({ theme }) => theme.breakpoints.sm}) {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+`;
+
+// The words "Sort by" before the sort dropdown. Phones leave it out for space, the dropdown has the same name for screen readers.
+export const SortLabel = styled.span`
+  font-family: ${({ theme }) => theme.fonts.mono};
+  font-size: 0.58rem;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: ${({ theme }) => theme.colors.textMuted};
+  white-space: nowrap;
+
+  @media (max-width: ${({ theme }) => theme.breakpoints.md}) {
+    display: none;
+  }
 `;
 
 // A real <select>, so it works with the keyboard, screen readers and the phone's own picker
@@ -123,7 +165,7 @@ export const SubcategorySelect = styled.select`
   appearance: none;
   -webkit-appearance: none;
   height: 38px;
-  min-width: 150px;
+  min-width: ${({ $sort }) => ($sort ? '178px' : '150px')};
   padding: 0 2.1rem 0 0.9rem;
   background: ${({ theme }) => theme.colors.surface2};
   border: 1px solid ${({ theme }) => theme.colors.border};
@@ -143,7 +185,7 @@ export const SubcategorySelect = styled.select`
 
   @media (max-width: ${({ theme }) => theme.breakpoints.sm}) {
     min-width: 0;
-    width: 124px;
+    width: 100%;
     padding: 0 1.8rem 0 0.7rem;
     letter-spacing: 0.12em;
     font-size: 0.6rem;

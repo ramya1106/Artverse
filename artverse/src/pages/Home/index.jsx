@@ -11,7 +11,7 @@ import LogoA       from '../../components/SiteChrome/LogoA';
 import usePageMeta from '../../hooks/usePageMeta';
 import { INSTAGRAM_URL, HOME_TITLE, HOME_DESCRIPTION } from '../../data/site';
 import { parseWallpaperParams, wallpaperPath, listingMeta } from '../../utils/seo';
-import { ITEMS_PER_PAGE, SUBCATEGORIES } from '../../data/artworks';
+import { ITEMS_PER_PAGE, SUBCATEGORIES, DEFAULT_SORT } from '../../data/artworks';
 import {
   PageWrapper,
   Navbar, NavLogo, NavLinks, NavLink, NavCta,
@@ -33,6 +33,7 @@ const Home = () => {
   const listing = parseWallpaperParams(useParams());
   const [device,           setDevice]           = useState(listing?.device || 'Mobile');
   const [selectedCategory, setSelectedCategory] = useState(listing?.category || 'All');
+  const [sort,             setSort]             = useState(DEFAULT_SORT); // Most Viewed on every load and refresh
   const [currentPage,      setCurrentPage]      = useState(1);
   const [totalArtworks,    setTotalArtworks]    = useState(0);
   // searchText is what is in the box. searchQuery is what the gallery searches for, it follows the text after
@@ -41,7 +42,11 @@ const Home = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const searchTimer = useRef(null);
 
-  // Changing the device, the category or the search always goes back to page 1
+  // Changing the device, the category, the sort or the search always goes back to page 1
+  const handleSortChange = useCallback((value) => {
+    setSort(value);
+    setCurrentPage(1);
+  }, []);
   const handleCategoryChange = useCallback((cat) => {
     setSelectedCategory(cat);
     setCurrentPage(1);
@@ -88,7 +93,8 @@ const Home = () => {
   // load after the page opens and can move it, so the scroll is repeated once if it is not at the section yet.
   const { hash } = useLocation();
   useEffect(() => {
-    const id = hash.replace('#', '');
+    // A wallpaper address (/wallpapers/mobile, /wallpapers/desktop/...) opens at the gallery, not at the hero
+    const id = hash.replace('#', '') || (listing ? 'gallery-section' : '');
     if (!id) return undefined;
     const first = setTimeout(() => scrollTo(id), 150);
     const second = setTimeout(() => {
@@ -96,7 +102,7 @@ const Home = () => {
       if (el && Math.abs(el.getBoundingClientRect().top - 56) > 80) scrollTo(id);
     }, 1200);
     return () => { clearTimeout(first); clearTimeout(second); };
-  }, [hash]);
+  }, [hash, listing?.device, listing?.category]);
 
   return (
     <PageWrapper>
@@ -140,6 +146,8 @@ const Home = () => {
           onDeviceChange={handleDeviceChange}
           selectedCategory={selectedCategory}
           onCategoryChange={handleCategoryChange}
+          sort={sort}
+          onSortChange={handleSortChange}
           searchValue={searchText}
           onSearchChange={handleSearchChange}
           onSearchSubmit={applySearch}
@@ -148,6 +156,7 @@ const Home = () => {
           device={device}
           selectedCategory={selectedCategory}
           searchQuery={searchQuery}
+          sort={sort}
           currentPage={currentPage}
           onTotalChange={setTotalArtworks}
           onClearSearch={() => handleSearchChange('')}

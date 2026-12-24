@@ -71,15 +71,16 @@ export const checkAdminSession = () =>
 // Public gallery data
 
 // One page of the gallery. The server does the filtering, the search and the paging, so only the artworks
-// of this page are sent. Takes { device, category, q, page, limit } and returns
+// of this page are sent. Takes { device, category, q, page, limit, sort } and returns
 // { items, total, page, limit, totalPages }. category is a subcategory or 'All'.
-export const fetchArtworks = ({ device, category, q, page, limit } = {}, { signal } = {}) => {
+export const fetchArtworks = ({ device, category, q, page, limit, sort } = {}, { signal } = {}) => {
   const params = new URLSearchParams();
   if (device) params.set('device', device);
   if (category && category !== 'All') params.set('category', category);
   if (q && q.trim()) params.set('q', q.trim());
   if (page) params.set('page', String(page));
   if (limit) params.set('limit', String(limit));
+  if (sort) params.set('sort', sort); // views, latest, oldest or downloads. Without it the server sends the newest first
   return request(`/artverse/artworks?${params}`, { signal }, 'Failed to fetch gallery');
 };
 

@@ -24,6 +24,7 @@ import { parsePrice, toPaise, razorpayMode, checkoutSignatureValid, webhookSigna
 import { decideRegion, publicRegion, regionsFromBook, scaleBook, diffBooks, validateBook, buildArtworkPrice, artworkPrice, bookForArtwork, suggestArtworkBook, CURRENCIES, DEFAULT_REGION, REGIONS } from "./pricing.js";
 import { createPricingStore, VersionConflict } from "./pricingStore.js";
 import { artworkRef, parseArtworkRef, buildMeta, renderSharePage, fallbackSharePage, siteOrigin } from "./share.js";
+import { gallerySortFor } from "./gallerySort.js";
 import { canonicalOrigin, buildSitemapXml, buildRobotsTxt, buildListingMeta, parseWallpaperRoute, noscriptList, injectIntoBody } from "./seo.js";
 import { detectCountry } from "./geo.js";
 import { createKeywordService, imageFacts, AiError } from "./aiKeywords.js";
@@ -424,7 +425,8 @@ app.get("/artverse/latest", async (req, res) => {
 });
 
 // The gallery page the website shows: filters, search and paging all happen here, so the browser only
-// ever receives one page. Query: device, category (a subcategory, or All), q (search text), page, limit.
+// ever receives one page. Query: device, category (a subcategory, or All), q (search text), page, limit,
+// sort (views, latest, oldest or downloads; without it the newest come first, as before).
 // Answers { items, total, page, limit, totalPages }. The older routes above still answer with a plain list.
 const PAGE_SIZE_DEFAULT = 12, PAGE_SIZE_MAX = 60;
 const positiveInt = (value, fallback, max = Infinity) => {
@@ -447,13 +449,16 @@ app.get("/artverse/artworks", async (req, res) => {
   if (q !== undefined && (typeof q !== "string" || q.length > MAX_SEARCH_LENGTH * 4)) return res.status(400).json({ error: "Invalid search" });
   const page = positiveInt(req.query.page, 1), limit = positiveInt(req.query.limit, PAGE_SIZE_DEFAULT, PAGE_SIZE_MAX);
   if (page === null || limit === null) return res.status(400).json({ error: "Invalid page or limit" });
+  const sort = gallerySortFor(req.query.sort);
+  if (!sort) return res.status(400).json({ error: "Invalid sort. Use views, latest, oldest or downloads" });
 
   const search = buildSearchFilter(q);
   const query = search ? { $and: [filter, search] } : filter;
   try {
     const total = await Gallery.countDocuments(query);
-    // _id is the tie breaker, so artworks made at the same moment never switch pages between requests
-    const items = await Gallery.find(query).sort({ date_created: -1, _id: -1 }).skip((page - 1) * limit).limit(limit);
+    // The sort is applied to the whole collection before the page is cut. Every order ends with _id as the tie
+    // breaker, so artworks that are equal never switch pages between requests (see gallerySort.js)
+    const items = await Gallery.find(query).sort(sort).skip((page - 1) * limit).limit(limit);
     res.set("Cache-Control", "no-store").set("Vary", "X-Pricing-Region");
     res.json({ items: await toVisitors(req, items), total, page, limit, totalPages: Math.ceil(total / limit) });
   } catch (err) { res.status(500).json({ error: err.message }); }

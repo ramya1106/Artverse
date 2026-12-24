@@ -12,3 +12,12 @@ export const SUBCATEGORIES = {
 };
 
 export const ITEMS_PER_PAGE = 12;
+
+// The "Sort by" choices of the public gallery. The values are what GET /artverse/artworks?sort= accepts (backend/gallerySort.js).
+export const SORT_OPTIONS = [
+  { value: 'views',     label: 'Most Viewed' },
+  { value: 'latest',    label: 'Latest' },
+  { value: 'oldest',    label: 'Oldest' },
+  { value: 'downloads', label: 'Most Downloaded' },
+];
+export const DEFAULT_SORT = 'views';

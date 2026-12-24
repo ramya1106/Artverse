@@ -13,6 +13,10 @@ export const GalleryWrapper = styled.div`
 export const GalleryMasonry = styled.div`
   columns: ${({ $cols }) => $cols || 4};
   column-gap: 16px;
+
+  @media (max-width: ${({ theme }) => theme.breakpoints.md}) {
+    columns: 2; /* the loading placeholders follow the same limits as the gallery: 4 across, 2 on phones */
+  }
   /* No max-width here, ArtworkCard limits its own width */
 `;
 

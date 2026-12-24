@@ -5,12 +5,13 @@
 import { useState, useLayoutEffect, useRef, useMemo } from 'react';
 import ArtworkCard from '../ArtworkCard';
 import { computeLayout } from '../../utils/balancedLayout';
+import { computeLatestLayout } from '../../utils/latestLayout';
 import { Grid, Tile } from './styledComponents';
 
 // ArtworkCard shows nothing for a broken record, so those are left out here too (they would leave a hole)
 const isShowable = (artwork) => !!(artwork && artwork.imageURL && artwork.mediaType !== undefined);
 
-const BalancedGrid = ({ artworks, onSelect }) => {
+const BalancedGrid = ({ artworks, onSelect, variant }) => {
   const ref = useRef(null);
   const [width, setWidth] = useState(0);
 
@@ -29,7 +30,10 @@ const BalancedGrid = ({ artworks, onSelect }) => {
     return () => observer.disconnect();
   }, []);
 
-  const layout = useMemo(() => computeLayout((artworks || []).filter(isShowable), width), [artworks, width]);
+  const layout = useMemo(() => {
+    const shown = (artworks || []).filter(isShowable);
+    return variant === 'latest' ? computeLatestLayout(shown, width) : computeLayout(shown, width);
+  }, [artworks, width, variant]);
 
   return (
     <Grid ref={ref} style={{ height: layout.height }}>

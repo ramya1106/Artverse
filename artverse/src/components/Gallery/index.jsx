@@ -15,7 +15,7 @@ import {
 const LoadingSkeleton = () => {
   const heights = [220, 300, 180, 260, 340, 200, 260, 290, 220, 300, 180, 240];
   return (
-    <GalleryMasonry $cols={6}>
+    <GalleryMasonry $cols={4}>
       {heights.map((h, i) => (
         <div
           key={i}
@@ -38,8 +38,9 @@ const LoadingSkeleton = () => {
 // preview modal (stats, edit category, delete) instead of the visitor one.
 //
 // The server filters, searches and pages: only the 12 artworks of the page being shown are loaded.
-// searchQuery is the text being searched for ('' for none).
-const Gallery = ({ device, selectedCategory, searchQuery = '', currentPage, onTotalChange, onClearSearch, adminMode = false }) => {
+// searchQuery is the text being searched for ('' for none). sort is views, latest, oldest or downloads (the admin
+// page gives none, so it keeps the newest first).
+const Gallery = ({ device, selectedCategory, searchQuery = '', sort, currentPage, onTotalChange, onClearSearch, adminMode = false }) => {
   const [artworks, setArtworks] = useState(null); // null until the first answer
   const [selected, setSelected] = useState(null);
   const [loading,  setLoading]  = useState(true);
@@ -51,7 +52,7 @@ const Gallery = ({ device, selectedCategory, searchQuery = '', currentPage, onTo
     const controller = new AbortController();
     setLoading(true);
     setError(null);
-    fetchArtworks({ device, category: selectedCategory, q: searchQuery, page: currentPage, limit: ITEMS_PER_PAGE }, { signal: controller.signal })
+    fetchArtworks({ device, category: selectedCategory, q: searchQuery, page: currentPage, limit: ITEMS_PER_PAGE, sort }, { signal: controller.signal })
       .then((data) => {
         setArtworks(data.items);
         if (onTotalChange) onTotalChange(data.total);
@@ -64,7 +65,7 @@ const Gallery = ({ device, selectedCategory, searchQuery = '', currentPage, onTo
       });
     return () => controller.abort();
     // onTotalChange is left out on purpose so a parent re-render can't trigger another fetch.
-  }, [device, selectedCategory, searchQuery, currentPage, reload]);
+  }, [device, selectedCategory, searchQuery, sort, currentPage, reload]);
 
   // Admin edited the category or the device. Update the card in place, or load the page again if it no
   // longer belongs to the device and category being shown.

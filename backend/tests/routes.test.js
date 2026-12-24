@@ -295,6 +295,66 @@ test("the shell-fetch loop guard answers 404", async () => {
   assert.equal(res.status, 404);
 });
 
+// ---------- Gallery sorting (GET /artverse/artworks?sort=) ----------
+// There is no MongoDB here, so Gallery.find is replaced by one that applies the REAL query the route builds (the matching is
+// done by sift, the library Mongoose uses for MongoDB style conditions) and the sort, skip and limit the route asks for. MongoDB
+// puts a missing value below every number, so the stand-in does the same.
+import sift from "sift";
+const emulateFind = () => {
+  const call = {};
+  Gallery.find = (query = {}) => {
+    let rows = docs.filter(sift(query));
+    const q = {
+      sort: (spec) => { call.sort = spec; rows = [...rows].sort((a, b) => { for (const [k, dir] of Object.entries(spec)) { const x = a.get(k), y = b.get(k); const cx = x === undefined || x === null ? -Infinity : x instanceof Date ? +x : String(x) === String(x) && k === "_id" ? String(x) : x; const cy = y === undefined || y === null ? -Infinity : y instanceof Date ? +y : k === "_id" ? String(y) : y; if (cx < cy) return -dir; if (cx > cy) return dir; } return 0; }); return q; },
+      skip: (n) => { call.skip = n; rows = rows.slice(n); return q; },
+      limit: (n) => { call.limit = n; rows = rows.slice(0, n); return q; },
+      then: (ok, bad) => Promise.resolve(rows).then(ok, bad),
+    };
+    return q;
+  };
+  Gallery.countDocuments = async (query = {}) => docs.filter(sift(query)).length;
+  return call;
+};
+
+test("gallery sorting: all four orders, ties by newest, missing counters, filters, search and paging", async () => {
+  const saveFind = Gallery.find, saveCount = Gallery.countDocuments, keep = docs.splice(0);
+  try {
+    const day = (n) => new Date(Date.UTC(2026, 0, n));
+    const a = mkDoc({ title: "Alpha sunset",  device: "Mobile",  category: "Top",     views: 50, downloads: 1, date_created: day(1) });
+    const b = mkDoc({ title: "Bravo sunset",  device: "Mobile",  category: "Top",     views: 50, downloads: 9, date_created: day(5) }); // same views as a, newer
+    const c = mkDoc({ title: "Charlie",       device: "Mobile",  category: "Premium", views: 7,  downloads: 9, date_created: day(3) }); // same downloads as b, older
+    const d = mkDoc({ title: "Delta sunset",  device: "Desktop", category: "Top",     views: 99, downloads: 0, date_created: day(4) });
+    const e = mkDoc({ title: "Echo",          device: "Mobile",  category: "Top",     views: 0,  downloads: 0, date_created: day(2) });
+    const f = mkDoc({ title: "Foxtrot",       device: "Mobile",  category: "Top",     date_created: day(6) }); f.set("views", undefined); f.set("downloads", undefined); // an old artwork with no counters
+    const call = emulateFind();
+    const get = async (qs) => { const r = await fetch(`${base}/artverse/artworks?${qs}`); return { status: r.status, body: await r.json() }; };
+    const titles = (res) => res.body.items.map((i) => i.title);
+
+    assert.deepEqual(titles(await get("sort=views")),     ["Delta sunset", "Bravo sunset", "Alpha sunset", "Charlie", "Echo", "Foxtrot"]); // 99, then 50 and 50 (newest first), 7, 0, none
+    assert.deepEqual(titles(await get("sort=downloads")), ["Bravo sunset", "Charlie", "Alpha sunset", "Delta sunset", "Echo", "Foxtrot"]); // 9 and 9 (newest first), 1, then 0 and 0 (newest first), then the artwork with no counter at all: MongoDB puts a missing value below 0
+    assert.deepEqual(titles(await get("sort=latest")),    ["Foxtrot", "Bravo sunset", "Delta sunset", "Charlie", "Echo", "Alpha sunset"]);
+    assert.deepEqual(titles(await get("sort=oldest")),    ["Alpha sunset", "Echo", "Charlie", "Delta sunset", "Bravo sunset", "Foxtrot"]);
+    assert.deepEqual(titles(await get("")), titles(await get("sort=latest")), "without sort the order is the old one");
+
+    // sorting applies to the whole collection, then the page is cut, and works with the filters and the search
+    assert.deepEqual(titles(await get("sort=views&limit=2&page=1")), ["Delta sunset", "Bravo sunset"]);
+    assert.deepEqual(titles(await get("sort=views&limit=2&page=2")), ["Alpha sunset", "Charlie"]);
+    assert.deepEqual(titles(await get("sort=views&limit=2&page=3")), ["Echo", "Foxtrot"]);
+    const mobileTop = await get("sort=downloads&device=Mobile&category=Top");
+    assert.deepEqual(titles(mobileTop), ["Bravo sunset", "Alpha sunset", "Echo", "Foxtrot"]);
+    assert.equal(mobileTop.body.total, 4);
+    const searched = await get("sort=views&q=sunset&device=Mobile&limit=1&page=2");
+    assert.deepEqual(titles(searched), ["Alpha sunset"]); // Mobile + sunset: Bravo, Alpha. Page 2 of 1 per page.
+    assert.equal(searched.body.total, 2);
+    assert.equal(searched.body.totalPages, 2);
+    assert.deepEqual(call.sort, { views: -1, date_created: -1, _id: -1 });
+    assert.equal(call.skip, 1);
+
+    // refused values
+    for (const bad of ["sort=random", "sort=", "sort=views&sort=latest", "sort=__proto__"]) assert.equal((await get(bad)).status, 400, bad);
+  } finally { Gallery.find = saveFind; Gallery.countDocuments = saveCount; docs.splice(0, docs.length, ...keep); }
+});
+
 // ---------- SEO: sitemap, robots.txt, listing pages ----------
 test("sitemap.xml: real XML with the right content type, published artworks in, nothing private", async () => {
   const art = mkDoc({ category: "Premium", title: "Sitemap Sunset", device: "Desktop", width: 1920, height: 1080 });

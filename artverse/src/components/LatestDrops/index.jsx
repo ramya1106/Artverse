@@ -38,7 +38,7 @@ const LatestDrops = () => {
         </div>
       </SectionHeader>
 
-      <BalancedGrid artworks={artworks} />
+      <BalancedGrid artworks={artworks} variant="latest" />
     </DropsSection>
   );
 };
