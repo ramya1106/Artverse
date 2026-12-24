@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { fetchKeywordStatus, suggestKeywords, uploadArtworkWithProgress, checkUploadTokens } from '../../api';
 import { DEVICES } from '../../data/artworks';
+import { MAX_IMAGE_MB } from '../../data/uploadLimits';
 import {
   BULK_CATEGORIES, BULK_IMAGE_TYPES, UPLOAD_CONCURRENCY, AI_CONCURRENCY, MAX_UPLOAD_ATTEMPTS,
   fingerprintOf, checkFile, createItem, bulkReducer, countByStatus, canApprove, canUpload, matchesFilter,
