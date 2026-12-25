@@ -45,6 +45,7 @@ import ShareButton from '../ShareButton';
 import ArtworkPriceEditor from '../PriceFields/ArtworkPriceEditor';
 import { artworkUrl, copyText, shareLink } from '../../utils/shareLink';
 import PosterEmailHint from '../PosterEmailHint';
+import { trackEvent, artworkParams } from '../../utils/analytics';
 import { posterEnquiryLink, posterGmailLink } from '../../utils/posterEnquiry';
 import { artworkAlt } from '../../utils/seo';
 
@@ -164,6 +165,7 @@ const PreviewModal = ({ artwork, onClose, adminMode = false, onCategoryChange, o
     const last = reportedViews.get(artwork._id);
     if (last !== undefined && Date.now() - last < VIEW_REPORT_GAP_MS) return;
     reportedViews.set(artwork._id, Date.now());
+    trackEvent('view_artwork', artworkParams(artwork));
     recordArtworkView(artwork._id).then((result) => {
       if (result && typeof result.views === 'number' && onStatsChange) onStatsChange({ views: result.views });
     });
@@ -200,6 +202,7 @@ const PreviewModal = ({ artwork, onClose, adminMode = false, onCategoryChange, o
     const { url, downloads } = await requestDownloadLink(artwork._id, paymentIdToUse);
     if (typeof downloads === 'number' && onStatsChange) onStatsChange({ downloads });
     await saveFile(url, `artverse-${artwork._id}`, isVideo);
+    trackEvent('artwork_download', { ...artworkParams(artwork), download_type: paymentIdToUse ? 'paid' : 'free' });
     setDownloaded(true);
   }, [artwork, isVideo, onStatsChange]);
 
@@ -211,6 +214,7 @@ const PreviewModal = ({ artwork, onClose, adminMode = false, onCategoryChange, o
       const { url, downloads } = await requestDownloadLink(artwork._id);
       if (typeof downloads === 'number' && onStatsChange) onStatsChange({ downloads });
       await saveFile(url, `artverse-${artwork._id}-watermarked`, isVideo);
+      trackEvent('artwork_download', { ...artworkParams(artwork), download_type: 'watermarked' });
       setWmSaved(true);
     } catch (err) {
       setError([429].includes(err.status) ? err.message : 'Download failed. Please try again.');
@@ -298,6 +302,8 @@ const PreviewModal = ({ artwork, onClose, adminMode = false, onCategoryChange, o
 
             // The payment is saved before the download starts. If the download fails, the button
             // becomes "Download Again" and the visitor is never asked to pay twice.
+            // The backend confirmed the payment. Only the artwork and the amount go to analytics, never the payment id.
+            trackEvent('premium_purchase', { ...artworkParams(artwork), value: price?.amount, currency: order.currency });
             savePayment(artwork._id, verified.paymentId);
             setPaymentId(verified.paymentId);
 
@@ -542,9 +548,9 @@ const PreviewModal = ({ artwork, onClose, adminMode = false, onCategoryChange, o
               )}
             </DownloadBtn>
           )}
-          <PosterBtn href={posterEnquiryLink(artwork)} title="Opens an email to the Artverse team">Request Wall Poster</PosterBtn>
+          <PosterBtn href={posterEnquiryLink(artwork)} onClick={() => trackEvent('wall_poster_enquiry', { location: 'artwork', method: 'email', item_id: artwork._id, item_name: artwork.title })} title="Opens an email to the Artverse team">Request Wall Poster</PosterBtn>
           </ButtonRow>
-          <PosterEmailHint end gmailHref={posterGmailLink(artwork)} />
+          <PosterEmailHint end gmailHref={posterGmailLink(artwork)} track={{ location: 'artwork', item_id: artwork._id, item_name: artwork.title }} />
           {!downloaded && needsPayment && (
               <WatermarkLink onClick={handleWatermarkedDownload} disabled={downloading}>
                 {wmSaved ? '✓ Watermarked copy saved' : 'Or download free with watermark'}

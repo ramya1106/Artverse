@@ -4,6 +4,7 @@ import { useState } from 'react';
 import styled from 'styled-components';
 import { CONTACT_EMAIL } from '../../data/site';
 import { copyText } from '../../utils/shareLink';
+import { trackEvent } from '../../utils/analytics';
 
 const Line = styled.p`
   display: flex;
@@ -31,9 +32,10 @@ const Line = styled.p`
   @media (max-width: 480px) { justify-content: flex-start; }
 `;
 
-const PosterEmailHint = ({ gmailHref, end }) => {
+const PosterEmailHint = ({ gmailHref, end, track }) => {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
+    trackEvent('wall_poster_enquiry', { ...track, method: 'copy_address' });
     const ok = await copyText(CONTACT_EMAIL);
     if (ok) { setCopied(true); setTimeout(() => setCopied(false), 2000); }
   };
@@ -41,7 +43,7 @@ const PosterEmailHint = ({ gmailHref, end }) => {
     <Line $end={end}>
       <span>Email us at <strong>{CONTACT_EMAIL}</strong></span>
       <button type="button" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button>
-      <a href={gmailHref} target="_blank" rel="noopener noreferrer">Open in Gmail</a>
+      <a href={gmailHref} target="_blank" rel="noopener noreferrer" onClick={() => trackEvent('wall_poster_enquiry', { ...track, method: 'gmail' })}>Open in Gmail</a>
     </Line>
   );
 };

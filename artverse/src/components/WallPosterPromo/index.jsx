@@ -5,6 +5,7 @@ import { useState, useEffect } from 'react';
 import { fetchLatest } from '../../api';
 import { generalPosterEnquiryLink, generalPosterGmailLink } from '../../utils/posterEnquiry';
 import Room from './Room';
+import { trackEvent } from '../../utils/analytics';
 import PosterEmailHint from '../PosterEmailHint';
 import {
   PromoSection, PromoCard, PromoText, PromoEyebrow, PromoTitle, PromoDesc, PromoLink, Wall, Frames, Frame, WallNote,
@@ -35,8 +36,8 @@ const WallPosterPromo = () => {
           <PromoDesc>
             Want your favourite art on your walls? Explore the possibility of getting your favourite Artverse designs as high-quality wall posters.
           </PromoDesc>
-          <PromoLink href={generalPosterEnquiryLink()}>Enquire by email</PromoLink>
-          <PosterEmailHint gmailHref={generalPosterGmailLink()} />
+          <PromoLink href={generalPosterEnquiryLink()} onClick={() => trackEvent('wall_poster_enquiry', { location: 'homepage', method: 'email' })}>Enquire by email</PromoLink>
+          <PosterEmailHint gmailHref={generalPosterGmailLink()} track={{ location: 'homepage' }} />
         </PromoText>
         {arts.length > 0 && (
           <Wall aria-hidden="true">

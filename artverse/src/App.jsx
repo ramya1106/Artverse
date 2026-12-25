@@ -1,6 +1,6 @@
 // src/App.jsx
 
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom';
 import { ThemeProvider } from 'styled-components';
 import { theme } from './styles/theme';
@@ -17,11 +17,26 @@ import Contact from './pages/Contact';
 import PrivacyPolicy from './pages/PrivacyPolicy';
 import Terms from './pages/Terms';
 import SeasonalTheme from './themes/SeasonalTheme';
+import { trackPageView } from './utils/analytics';
 
 // A new page opens at its top. A link with #section is left to the home page, which scrolls to it.
 const ScrollToTop = () => {
   const { pathname, hash } = useLocation();
   useEffect(() => { if (!hash) window.scrollTo({ top: 0, left: 0, behavior: 'instant' }); }, [pathname, hash]);
+  return null;
+};
+
+// Page views for moves between pages inside the app. The first page of a visit is sent by the GA4 tag in Google Tag
+// Manager, so it is skipped here (no double count). The admin area is never reported.
+const PageViewTracker = () => {
+  const { pathname } = useLocation();
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) { first.current = false; return undefined; }
+    if (pathname.startsWith('/admin')) return undefined;
+    const t = setTimeout(() => trackPageView(pathname), 150); // lets the page set its title first
+    return () => clearTimeout(t);
+  }, [pathname]);
   return null;
 };
 
@@ -47,6 +62,7 @@ const App = () => (
     <ThemeProvider theme={theme}>
       <GlobalStyles />
       <ScrollToTop />
+      <PageViewTracker />
       <AnimatedBackground />
       <AuthProvider>
         <PricingProvider>

@@ -1,4 +1,5 @@
 import WallPosterPromo from '../../components/WallPosterPromo';
+import { trackEvent, searchTermFor } from '../../utils/analytics';
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
 import Hero        from '../../components/Hero';
@@ -71,8 +72,12 @@ const Home = () => {
     setCurrentPage(1);
   }, []);
 
+  const lastSearchSent = useRef('');
   const applySearch = useCallback((text) => {
     clearTimeout(searchTimer.current);
+    const term = searchTermFor(text);
+    if (term && term !== lastSearchSent.current) trackEvent('search', { search_term: term }); // GA4's own search event
+    lastSearchSent.current = term || '';
     setSearchQuery(text.trim()); // both are set together, so the gallery loads once
     setCurrentPage(1);
   }, []);
