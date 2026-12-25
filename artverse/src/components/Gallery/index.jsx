@@ -112,7 +112,7 @@ const Gallery = ({ device, selectedCategory, searchQuery = '', sort, currentPage
   return (
     <GalleryWrapper>
       <Busy $busy={loading}>
-        <BalancedGrid artworks={artworks || []} onSelect={adminMode ? setSelected : undefined} />
+        <BalancedGrid artworks={artworks || []} columns={device === 'Mobile' ? 6 : undefined} onSelect={adminMode ? setSelected : undefined} />
       </Busy>
       {adminMode && selected && (
         <PreviewModal

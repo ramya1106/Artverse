@@ -168,6 +168,40 @@ export const DownloadBtn = styled.button`
   svg { flex-shrink: 0; }
 `;
 
+// The quiet button beside Download: an outlined link that opens an email
+export const PosterBtn = styled.a`
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 18px;
+  border-radius: 8px;
+  border: 1px solid ${({ theme }) => theme.colors.border};
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: ${({ theme }) => theme.colors.text};
+  background: transparent;
+  white-space: nowrap;
+  transition: border-color 0.18s, transform 0.15s;
+
+  &:hover { border-color: ${({ theme }) => theme.colors.red}; transform: translateY(-1px); }
+`;
+
+// Download and Request Wall Poster side by side (they wrap on narrow screens)
+export const ButtonRow = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+
+  @media (max-width: 480px) {
+    flex-direction: column;
+    width: 100%;
+    a, button { justify-content: center; }
+  }
+`;
+
 // Inline spinner inside the button
 export const BtnSpinner = styled.span`
   display: inline-block;

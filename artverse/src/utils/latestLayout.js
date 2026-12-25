@@ -7,8 +7,14 @@
 const LANDSCAPE = 16 / 9, PORTRAIT = 9 / 16, TOLERANCE = 0.03, UNKNOWN = 3 / 4;
 const LAST_GROWTH = 1.1, MIN_RATIO = 0.75, MAX_RATIO = 1.5;
 
-export const latestSettingsFor = (w) =>
-  w < 540 ? { targetHeight: 230, gap: 6 } : w < 960 ? { targetHeight: 290, gap: 8 } : { targetHeight: 360, gap: 8 };
+// On a laptop / desktop every full row has exactly 6 columns (a stack of two landscapes is one column), and its target
+// height is the average of a full row of 6 stacks and a full row of 6 portraits, so the last row is not blown up.
+export const latestSettingsFor = (w) => {
+  if (w < 540) return { targetHeight: 230, gap: 6 };
+  if (w < 960) return { targetHeight: 290, gap: 8 };
+  const gap = 8, column = (w - gap * 5) / 6;
+  return { targetHeight: Math.round((column * (9 / 8) + gap + column * (16 / 9)) / 2), gap, perRow: 6 };
+};
 
 const kindOf = (a) => {
   const w = Number(a.width), h = Number(a.height);
@@ -41,13 +47,14 @@ const fillHeight = (units, i, j, width, gap) => {
   return (width - gap * (j - i - 1) - b) / a;
 };
 
-const chooseRows = (units, width, gap, target) => {
+const chooseRows = (units, width, gap, target, perRow) => {
   const n = units.length, best = new Array(n + 1).fill(Infinity), from = new Array(n + 1).fill(0);
   best[0] = 0;
   for (let j = 1; j <= n; j++) for (let i = j - 1; i >= 0; i--) {
+    if (perRow && (j - i > perRow || (j < n && j - i < perRow))) { if (j - i > perRow) break; continue; } // laptop: full rows have exactly perRow columns
     const h = fillHeight(units, i, j, width, gap);
     if (!(h > 0)) continue;
-    if (h < target * MIN_RATIO * 0.5) break; // too many units for one row; going further left only makes it shorter
+    if (!perRow && h < target * MIN_RATIO * 0.5) break; // too many units for one row; going further left only makes it shorter
     const ratio = h / target;
     const cost = j === n && ratio > 1
       ? 0.6 * Math.max(0, ratio - LAST_GROWTH) ** 2 + 0.02 * (ratio - 1) ** 2
@@ -62,9 +69,9 @@ const chooseRows = (units, width, gap, target) => {
 export const computeLatestLayout = (artworks, containerWidth) => {
   const items = (artworks || []).filter(Boolean);
   if (!(containerWidth > 0) || items.length === 0) return { height: 0, tiles: [], rows: [] };
-  const { targetHeight, gap } = latestSettingsFor(containerWidth);
+  const { targetHeight, gap, perRow } = latestSettingsFor(containerWidth);
   const units = buildUnits(items);
-  const cuts = chooseRows(units, containerWidth, gap, targetHeight);
+  const cuts = chooseRows(units, containerWidth, gap, targetHeight, perRow);
   const tiles = [], rows = [];
   let y = 0;
   cuts.forEach(([i, j], r) => {

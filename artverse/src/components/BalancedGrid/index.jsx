@@ -4,14 +4,14 @@
 // preview stays open). The cards, their previews, stats and clicks are the same ones as before.
 import { useState, useLayoutEffect, useRef, useMemo } from 'react';
 import ArtworkCard from '../ArtworkCard';
-import { computeLayout } from '../../utils/balancedLayout';
+import { computeLayout, layoutSettingsFor } from '../../utils/balancedLayout';
 import { computeLatestLayout } from '../../utils/latestLayout';
 import { Grid, Tile } from './styledComponents';
 
 // ArtworkCard shows nothing for a broken record, so those are left out here too (they would leave a hole)
 const isShowable = (artwork) => !!(artwork && artwork.imageURL && artwork.mediaType !== undefined);
 
-const BalancedGrid = ({ artworks, onSelect, variant }) => {
+const BalancedGrid = ({ artworks, onSelect, variant, columns }) => {
   const ref = useRef(null);
   const [width, setWidth] = useState(0);
 
@@ -32,8 +32,8 @@ const BalancedGrid = ({ artworks, onSelect, variant }) => {
 
   const layout = useMemo(() => {
     const shown = (artworks || []).filter(isShowable);
-    return variant === 'latest' ? computeLatestLayout(shown, width) : computeLayout(shown, width);
-  }, [artworks, width, variant]);
+    return variant === 'latest' ? computeLatestLayout(shown, width) : computeLayout(shown, width, columns && width >= 960 ? { ...layoutSettingsFor(width), exactPerRow: columns } : undefined);
+  }, [artworks, width, variant, columns]);
 
   return (
     <Grid ref={ref} style={{ height: layout.height }}>

@@ -56,35 +56,37 @@ const columnLayout = (items, containerWidth, { gap, columns }) => {
 
 // Laptop / tablet: cuts the pictures into rows (dynamic programming) so every row is close to its ideal height.
 const rowLayout = (items, width, s) => {
-  const { gap, maxWide, maxPortrait, minPerRow, wideHeight, portraitHeight } = s;
+  const { gap, maxWide, maxPortrait, minPerRow, wideHeight, portraitHeight, exactPerRow } = s;
+  const ideal0 = exactPerRow ? ((width - gap * (exactPerRow - 1)) / exactPerRow) / PORTRAIT_RATIO : null;
   const ratios = items.map(ratioOf);
   const minShare = MIN_SHARE_OF_FAIR / maxWide; // fewest share of the row a picture should get
   const n = items.length;
   const info = (i, j) => { // fill height and ideal height of a row holding items i..j-1
     let sum = 0, wide = false;
     for (let k = i; k < j; k++) { sum += ratios[k]; if (ratios[k] >= 1) wide = true; }
-    return { h: (width - gap * (j - i - 1)) / sum, ideal: wide ? wideHeight : portraitHeight, wide };
+    return { h: (width - gap * (j - i - 1)) / sum, ideal: ideal0 || (wide ? wideHeight : portraitHeight), wide };
   };
   const best = new Array(n + 1).fill(Infinity), from = new Array(n + 1).fill(0);
   best[0] = 0;
   for (let j = 1; j <= n; j++) {
-    for (let i = j - 1; i >= Math.max(0, j - maxPortrait); i--) {
+    for (let i = j - 1; i >= Math.max(0, j - Math.max(maxPortrait, exactPerRow || 0)); i--) {
       if (best[i] === Infinity) continue;
       const count = j - i;
       const { h, ideal, wide } = info(i, j);
-      if (count > (wide ? maxWide : maxPortrait)) continue;
+      if (exactPerRow) { if (count > exactPerRow || (j < n && count < exactPerRow)) continue; } // every full row has exactly this many
+      else if (count > (wide ? maxWide : maxPortrait)) continue;
       let cost;
       if (j === n) {
         const grown = Math.min(h, ideal * LAST_ROW_MAX_GROWTH) / ideal;
         cost = 0.3 * (grown - 1) ** 2 + 0.3 * Math.max(0, minPerRow - count) + (h < ideal * MIN_ROW_RATIO ? 25 : 0);
       } else {
-        if (count < minPerRow) continue;
+        if (!exactPerRow && count < minPerRow) continue;
         const ratio = h / ideal;
         cost = (ratio - 1) ** 2 + (ratio < MIN_ROW_RATIO || ratio > MAX_ROW_RATIO ? 25 : 0);
       }
       // No picture may be squeezed into a sliver or take most of the row (a portrait beside a very wide picture)
       const used = j === n ? Math.min(h, ideal * LAST_ROW_MAX_GROWTH) : h;
-      for (let k = i; k < j; k++) {
+      for (let k = i; !exactPerRow && k < j; k++) {
         const share = (ratios[k] * used) / width;
         if (share < minShare) cost += 40 * (minShare - share) / minShare;
         else if (share > MAX_SHARE) cost += 40 * (share - MAX_SHARE) / MAX_SHARE;

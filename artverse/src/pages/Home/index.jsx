@@ -1,3 +1,4 @@
+import WallPosterPromo from '../../components/WallPosterPromo';
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
 import Hero        from '../../components/Hero';
@@ -168,6 +169,9 @@ const Home = () => {
         currentPage={currentPage}
         onPageChange={setCurrentPage}
       />
+
+      {/* Wall poster enquiry, just above the footer */}
+      <WallPosterPromo />
 
       {/* Footer (shared with the information pages) */}
       <SiteFooter onScrollTo={scrollTo} />

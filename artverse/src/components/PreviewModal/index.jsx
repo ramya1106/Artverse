@@ -24,6 +24,8 @@ import {
   ModalVideo,
   ModalFooter,
   DownloadBtn,
+  PosterBtn,
+  ButtonRow,
   BtnSpinner,
   CategoryChip,
   AdminStatsRow,
@@ -42,6 +44,8 @@ import { usePricing, formatMoney } from '../../context/PricingContext';
 import ShareButton from '../ShareButton';
 import ArtworkPriceEditor from '../PriceFields/ArtworkPriceEditor';
 import { artworkUrl, copyText, shareLink } from '../../utils/shareLink';
+import PosterEmailHint from '../PosterEmailHint';
+import { posterEnquiryLink, posterGmailLink } from '../../utils/posterEnquiry';
 import { artworkAlt } from '../../utils/seo';
 
 // Loads Razorpay's checkout script the first time it is needed
@@ -506,6 +510,7 @@ const PreviewModal = ({ artwork, onClose, adminMode = false, onCategoryChange, o
           )}
 
           <ModalActions>
+          <ButtonRow>
           {downloaded ? (
             <DownloadBtn as="span" disabled style={{ background: '#27ae60', opacity: 1, cursor: 'default' }}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ width: 14, height: 14 }}>
@@ -514,7 +519,6 @@ const PreviewModal = ({ artwork, onClose, adminMode = false, onCategoryChange, o
               Downloaded Successfully
             </DownloadBtn>
           ) : (
-            <>
             <DownloadBtn onClick={needsPayment ? handlePaidDownload : handleDownload} disabled={downloading}>
               {downloading ? (
                 <><BtnSpinner /> Processing…</>
@@ -537,12 +541,14 @@ const PreviewModal = ({ artwork, onClose, adminMode = false, onCategoryChange, o
                 </>
               )}
             </DownloadBtn>
-            {needsPayment && (
+          )}
+          <PosterBtn href={posterEnquiryLink(artwork)} title="Opens an email to the Artverse team">Request Wall Poster</PosterBtn>
+          </ButtonRow>
+          <PosterEmailHint end gmailHref={posterGmailLink(artwork)} />
+          {!downloaded && needsPayment && (
               <WatermarkLink onClick={handleWatermarkedDownload} disabled={downloading}>
                 {wmSaved ? '✓ Watermarked copy saved' : 'Or download free with watermark'}
               </WatermarkLink>
-            )}
-            </>
           )}
           </ModalActions>
         </ModalFooter>

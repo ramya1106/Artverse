@@ -16,6 +16,6 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test src/utils/balancedLayout.test.js src/utils/latestLayout.test.js src/components/BulkUpload/bulkLogic.test.js src/components/UploadPost/aiMerge.test.js src/components/PriceFields/priceLogic.test.js src/components/PricingManager/pricingLogic.test.js src/utils/shareLink.test.js src/utils/seo.test.js"
+    "test": "node --test src/utils/posterEnquiry.test.js src/utils/balancedLayout.test.js src/utils/latestLayout.test.js src/components/BulkUpload/bulkLogic.test.js src/components/UploadPost/aiMerge.test.js src/components/PriceFields/priceLogic.test.js src/components/PricingManager/pricingLogic.test.js src/utils/shareLink.test.js src/utils/seo.test.js"
   }
 }

@@ -122,3 +122,12 @@ test('the ratios used are the promised ones', () => {
   assert.equal(LANDSCAPE_RATIO, 16 / 9);
   assert.equal(PORTRAIT_RATIO, 9 / 16);
 });
+
+test('exactPerRow (Mobile filter on laptop): every full row has exactly 6, whatever the shapes', () => {
+  for (const w of [960, 1280, 1440, 1920]) for (const make_ of Object.values(mixes)) for (const n of [5, 12, 23, 40]) {
+    const rows = byRow(computeLayout(make_(n), w, { ...layoutSettingsFor(w), exactPerRow: 6 }).tiles);
+    rows.slice(0, -1).forEach((r) => assert.equal(r.length, 6));
+    assert.ok(rows.at(-1).length <= 6);
+    rows.slice(0, -1).forEach((r) => assert.equal(Math.max(...r.map((t) => t.x + t.width)), w));
+  }
+});

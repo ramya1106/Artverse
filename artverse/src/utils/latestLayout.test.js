@@ -31,3 +31,15 @@ test('Latest layout is tight: gaps of 8px or less', () => {
 test('empty input is safe', () => {
   assert.deepEqual(computeLatestLayout([], 900), { height: 0, tiles: [], rows: [] });
 });
+
+test('laptop: every full row has exactly 6 columns, the last row at most 6', () => {
+  const L = (id) => ({ id, width: 1920, height: 1080 }), P = (id) => ({ id, width: 1080, height: 1920 });
+  for (const w of [1024, 1280, 1440, 1920]) for (const pick of [L, P, (i) => (i % 3 === 2 ? P(i) : L(i))]) for (const n of [5, 12, 20, 31]) {
+    const { tiles } = computeLatestLayout(Array.from({ length: n }, (_, i) => pick(i)), w);
+    const rows = {};
+    tiles.forEach((t) => (rows[t.row] ??= new Set()).add(t.x));
+    const counts = Object.values(rows).map((s) => s.size);
+    counts.slice(0, -1).forEach((c) => assert.equal(c, 6));
+    assert.ok(counts.at(-1) <= 6);
+  }
+});
