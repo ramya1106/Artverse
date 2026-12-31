@@ -119,9 +119,9 @@ const Home = () => {
           <LogoA />RT<span>V</span>ERSE
         </NavLogo>
         <NavLinks>
-          <NavLink as="button" onClick={() => scrollTo('gallery-section')}>Gallery</NavLink>
-          <NavLink as="button" onClick={() => scrollTo('latest-drops')}>Drops</NavLink>
-          <NavLink as="button" onClick={() => scrollTo('site-footer')}>About</NavLink>
+          <NavLink className="nav-text-link" as="button" onClick={() => scrollTo('gallery-section')}>Gallery</NavLink>
+          <NavLink className="nav-text-link" as="button" onClick={() => scrollTo('latest-drops')}>Drops</NavLink>
+          <NavLink className="nav-text-link" as="button" onClick={() => scrollTo('site-footer')}>About</NavLink>
           <NavCta href={INSTAGRAM_URL} target="_blank" rel="noopener noreferrer">
             Instagram
           </NavCta>

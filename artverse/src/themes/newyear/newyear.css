@@ -1,0 +1,122 @@
+/* New Year. Everything is scoped under .ny. Nothing here changes the page, its background or the artworks.
+   Every layer ignores clicks except the Celebrate button. Stacking stays under the preview window (2147483000). */
+.ny { --ny-gold: #f5c76a; --ny-gold-rgb: 245 199 106; --ny-gold-light: #fff0c5; --ny-silver: #e8e5f2; --ny-purple: #b9a5e9; --ny-ink: 40 35 55; }
+.ny, .ny * { pointer-events: none; }
+
+/* Over the navbar: fireworks across it, balloon year in the middle */
+.ny .ny-nav-party { position: fixed; top: 0; left: 0; right: 0; height: var(--ny-nav, 56px); z-index: 1001; }
+.ny .ny-nav-party canvas { display: block; width: 100%; height: 100%; }
+.ny .ny-year { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; gap: 1px; padding: 2px 4px; border: 0; border-radius: 8px; background: none; pointer-events: auto; cursor: pointer; }
+.ny .ny-year:focus-visible { outline: 2px solid #fff; }
+.ny .ny-balloon { display: block; animation: nyFloat 2.8s ease-in-out infinite; animation-delay: calc(var(--i) * -.6s); }
+.ny .ny-balloon svg { display: block; width: 31px; height: 38px; fill: none; stroke-linecap: round; stroke-linejoin: round; transform-origin: center bottom; animation: nyInflate .6s cubic-bezier(.3, 1.6, .5, 1) both; }
+.ny .ny-balloon { filter: drop-shadow(0 0 5px rgb(255 196 60 / .65)); }
+.ny .ny-year:hover svg { filter: brightness(1.15); }
+.ny .ny-lights { position: absolute; inset: 0 0 auto; height: 40px; overflow: hidden; }
+.ny .ny-row { position: absolute; left: 0; display: flex; }
+.ny .ny-row-a { top: 0; }
+.ny .ny-row-b { top: 12px; left: -48px; opacity: .85; transform: scale(.9); transform-origin: left top; }
+.ny .ny-loop { position: relative; flex: 0 0 96px; height: 24px; }
+.ny .ny-loop svg { position: absolute; left: 0; top: 0; width: 96px; height: 14px; overflow: visible; }
+.ny .ny-loop svg path { fill: none; stroke: rgb(var(--ny-gold-rgb) / .7); stroke-width: 1.1; }
+/* A little glass bulb: a cap on the wire, a rounded body that glows in its own colour */
+.ny .ny-bulb {
+  position: absolute; left: 48px; top: 11px; width: 7px; height: 9px; margin-left: -3.5px; border-radius: 50% 50% 55% 55%;
+  background: radial-gradient(circle at 35% 30%, #fff 0 12%, var(--c) 45%, color-mix(in srgb, var(--c) 70%, #000) 100%);
+  box-shadow: 0 0 5px 1px var(--c), 0 0 14px 3px color-mix(in srgb, var(--c) 55%, transparent);
+  animation: nyBulb 2.4s ease-in-out infinite; animation-delay: var(--delay);
+}
+.ny .ny-bulb::before { content: ""; position: absolute; left: 50%; top: -3px; width: 3px; height: 3px; margin-left: -1.5px; background: #b8923a; border-radius: 1px 1px 0 0; }
+/* Small corner sparkles that play on their own, in the extreme corners */
+.ny .ny-fireworks-layer { position: fixed; inset: 0; z-index: 1000; overflow: hidden; }
+.ny .ny-firework { position: absolute; width: 65px; height: 65px; opacity: 0; animation: nyFirework 7s ease-in-out infinite; }
+.ny .ny-firework.top-left { top: 100px; left: 8px; }
+.ny .ny-firework.top-right { top: 100px; right: 8px; animation-delay: 3.5s; }
+.ny .ny-firework.bottom-left { bottom: 10px; left: 8px; animation-delay: 5.5s; }
+.ny .ny-firework.bottom-right { bottom: 90px; right: 8px; animation-delay: 2s; }
+.ny .ny-firework span {
+  position: absolute; left: 50%; top: 50%; width: 3px; height: 15px; border-radius: 50%; background: var(--ny-gold);
+  transform-origin: center 0; opacity: 0; box-shadow: 0 0 7px var(--ny-gold); animation: nyFireworkSpark 7s ease-out infinite; animation-delay: inherit;
+}
+.ny .ny-firework span:nth-child(1) { transform: rotate(0deg) translateY(-4px); }
+.ny .ny-firework span:nth-child(2) { transform: rotate(45deg) translateY(-4px); }
+.ny .ny-firework span:nth-child(3) { transform: rotate(90deg) translateY(-4px); }
+.ny .ny-firework span:nth-child(4) { transform: rotate(135deg) translateY(-4px); }
+.ny .ny-firework span:nth-child(5) { transform: rotate(180deg) translateY(-4px); }
+.ny .ny-firework span:nth-child(6) { transform: rotate(225deg) translateY(-4px); }
+.ny .ny-firework span:nth-child(7) { transform: rotate(270deg) translateY(-4px); }
+.ny .ny-firework span:nth-child(8) { transform: rotate(315deg) translateY(-4px); }
+.ny .ny-firework::after {
+  content: ""; position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; border-radius: 50%; background: #fff;
+  box-shadow: 0 0 12px 4px var(--ny-gold); transform: translate(-50%, -50%); opacity: 0; animation: nyFireworkCore 7s ease-out infinite; animation-delay: inherit;
+}
+
+/* The three canvases: confetti pile, fireworks, confetti in the air. They are click-through. */
+.ny .ny-canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; z-index: 1003; }
+.ny .ny-pile { z-index: 1003; }
+.ny .ny-fire { z-index: 999; } /* over the page, under the navbar */
+.ny .ny-conf { z-index: 1005; }
+
+/* The Celebrate button: the only thing that takes clicks */
+.ny .ny-celebrate-btn {
+  position: fixed; right: 25px; bottom: 25px; z-index: 1006; width: 54px; height: 54px; padding: 0; border-radius: 50%;
+  border: 1px solid rgb(245 199 106 / .7); display: flex; align-items: center; justify-content: center;
+  pointer-events: auto; cursor: pointer; color: var(--ny-gold-light);
+  background: rgba(30, 27, 43, .8); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+  box-shadow: 0 4px 20px rgb(0 0 0 / .15), 0 0 15px rgb(245 199 106 / .15), inset 0 0 12px rgb(245 199 106 / .08);
+  transition: transform .3s ease, box-shadow .3s ease, background .3s ease;
+}
+.ny .ny-celebrate-btn:hover { transform: translateY(-4px) rotate(-8deg); background: rgba(80, 60, 35, .9); box-shadow: 0 6px 25px rgb(0 0 0 / .2), 0 0 24px rgb(245 199 106 / .4); }
+.ny .ny-celebrate-btn:active { transform: scale(.9); }
+.ny .ny-celebrate-btn:focus-visible { outline: 2px solid var(--ny-gold-light); outline-offset: 4px; }
+.ny .ny-celebrate-btn svg { width: 25px; height: 25px; filter: drop-shadow(0 0 5px var(--ny-gold)); }
+.ny .ny-celebrate-btn::before {
+  content: ""; position: absolute; inset: -5px; border: 1px solid rgb(245 199 106 / .3); border-radius: 50%; animation: nyButtonPulse 3s ease-in-out infinite;
+}
+
+/* A short hint on how to sweep */
+.ny .ny-hint {
+  position: fixed; z-index: 1006; right: 90px; bottom: 36px; max-width: min(300px, calc(100vw - 120px)); padding: 9px 14px; border-radius: 999px;
+  font-size: .78rem; line-height: 1.3; color: var(--ny-gold-light); background: rgba(30, 27, 43, .85); border: 1px solid rgb(245 199 106 / .35);
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); animation: nyHint 6s ease both;
+}
+
+@keyframes nyFloat { 0%, 100% { transform: translateY(-1.5px) rotate(-3deg); } 50% { transform: translateY(1.5px) rotate(3deg); } }
+@keyframes nyInflate { from { transform: scale(.2); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes nyBulb { 0%, 100% { opacity: .45; transform: scale(.9); } 50% { opacity: 1; transform: scale(1.08); } }
+@keyframes nyTwinkle { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+@keyframes nyFirework { 0%, 100% { opacity: 0; } 8% { opacity: 1; } 20% { opacity: .8; } 30% { opacity: 0; } }
+@keyframes nyFireworkSpark { 0%, 5% { opacity: 0; height: 3px; } 12% { opacity: 1; height: 15px; } 23% { opacity: 0; height: 20px; } 100% { opacity: 0; } }
+@keyframes nyFireworkCore { 0%, 5% { opacity: 0; } 12% { opacity: 1; } 25%, 100% { opacity: 0; } }
+@keyframes nyButtonPulse { 0%, 100% { transform: scale(1); opacity: .3; } 50% { transform: scale(1.13); opacity: .8; } }
+@keyframes nyHint { 0% { opacity: 0; transform: translateX(8px); } 8%, 85% { opacity: 1; transform: none; } 100% { opacity: 0; } }
+
+@media (max-width: 639px) {
+  .ny .ny-balloon svg { width: 21px; height: 26px; }
+  .ny .ny-year { gap: 0; padding: 2px; }
+  .ny .ny-celebrate-btn { width: 48px; height: 48px; right: 16px; bottom: 18px; }
+  .ny .ny-firework { width: 45px; height: 45px; }
+  .ny .ny-firework.top-left, .ny .ny-firework.top-right { top: 104px; }
+  .ny .ny-firework.bottom-left { bottom: 8px; }
+  .ny .ny-firework.bottom-right { bottom: 80px; }
+  .ny .ny-hint { right: 76px; bottom: 26px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ny .ny-bulb, .ny .ny-balloon, .ny .ny-balloon svg, .ny .ny-firework, .ny .ny-firework span,
+  .ny .ny-firework::after, .ny .ny-celebrate-btn::before, .ny .ny-hint { animation: none !important; }
+}
+
+/* Close and share, shown beside the firework button after it is clicked */
+.ny .ny-extra-btn { position: fixed; bottom: 30px; z-index: 1006; width: 44px; height: 44px; border-radius: 50%; border: 0; pointer-events: auto; cursor: pointer; background: #e8eaed; color: #202124; font-size: 18px; box-shadow: 0 2px 10px rgb(0 0 0 / .3); }
+.ny .ny-close { right: 91px; }
+@media (max-width: 639px) { .ny .ny-extra-btn { bottom: 20px; } .ny .ny-close { right: 76px; } }
+
+/* Keep the middle of the navbar free for the year: the text links give way on narrower screens */
+@media (max-width: 879px) { nav .nav-text-link { display: none; } }
+@media (max-width: 479px) {
+  nav:has(.nav-text-link) { padding: 0 .65rem; }
+  nav:has(.nav-text-link) > :first-child { font-size: 1.1rem; letter-spacing: .03em; }
+  nav:has(.nav-text-link) a[target="_blank"] { padding: .4rem .5rem; letter-spacing: .08em; }
+}
+@media (max-width: 359px) { .ny .ny-balloon svg { width: 17px; height: 22px; } }

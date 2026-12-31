@@ -9,9 +9,9 @@ const SiteNavbar = () => (
   <Navbar>
     <NavLogo as={Link} to="/"><LogoA />RT<span>V</span>ERSE</NavLogo>
     <NavLinks>
-      <NavLink as={Link} to="/#gallery-section">Gallery</NavLink>
-      <NavLink as={Link} to="/#latest-drops">Drops</NavLink>
-      <NavLink as={Link} to="/about">About</NavLink>
+      <NavLink className="nav-text-link" as={Link} to="/#gallery-section">Gallery</NavLink>
+      <NavLink className="nav-text-link" as={Link} to="/#latest-drops">Drops</NavLink>
+      <NavLink className="nav-text-link" as={Link} to="/about">About</NavLink>
       <NavCta href={INSTAGRAM_URL} target="_blank" rel="noopener noreferrer">Instagram</NavCta>
     </NavLinks>
   </Navbar>
