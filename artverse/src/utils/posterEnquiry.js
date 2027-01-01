@@ -12,12 +12,12 @@ const artworkTexts = (artwork, origin) => {
   const title = (artwork?.title || '').trim() || 'Untitled artwork';
   return [
     `Wall Poster Enquiry \u2013 ${title}`,
-    `Hello Artverse Team,\n\nI'm interested in getting this artwork as a high-quality physical wall poster.\n\nArtwork: ${title}\nArtwork link: ${artworkUrl(artwork, origin)}\n\nPlease share further details.\n\nThank you!`,
+    `Hello Artverse Team,\n\nI'm interested in getting this artwork as a high-quality wall poster.\n\nArtwork: ${title}\nArtwork link: ${artworkUrl(artwork, origin)}\n\nPlease share further details.\n\nThank you!`,
   ];
 };
 const generalTexts = () => [
   'Wall Poster Enquiry',
-  `Hello Artverse Team,\n\nI'm interested in getting Artverse designs as high-quality physical wall posters.\n\nPlease share further details.\n\nThank you!`,
+  `Hello Artverse Team,\n\nI'm interested in getting Artverse designs as high-quality wall posters.\n\nPlease share further details.\n\nThank you!`,
 ];
 
 export const posterGmailLink = (artwork, origin) => gmail(...artworkTexts(artwork, origin));
@@ -27,12 +27,12 @@ export const posterEnquiryLink = (artwork, origin) => {
   const title = (artwork?.title || '').trim() || 'Untitled artwork';
   return mailto(
     `Wall Poster Enquiry \u2013 ${title}`,
-    `Hello Artverse Team,\n\nI'm interested in getting this artwork as a high-quality physical wall poster.\n\nArtwork: ${title}\nArtwork link: ${artworkUrl(artwork, origin)}\n\nPlease share further details.\n\nThank you!`,
+    `Hello Artverse Team,\n\nI'm interested in getting this artwork as a high-quality wall poster.\n\nArtwork: ${title}\nArtwork link: ${artworkUrl(artwork, origin)}\n\nPlease share further details.\n\nThank you!`,
   );
 };
 
 // The general enquiry from the homepage section (no particular artwork)
 export const generalPosterEnquiryLink = () => mailto(
   'Wall Poster Enquiry',
-  `Hello Artverse Team,\n\nI'm interested in getting Artverse designs as high-quality physical wall posters.\n\nPlease share further details.\n\nThank you!`,
+  `Hello Artverse Team,\n\nI'm interested in getting Artverse designs as high-quality wall posters.\n\nPlease share further details.\n\nThank you!`,
 );
